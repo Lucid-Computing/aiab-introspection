@@ -33,7 +33,9 @@ With `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` set (in `ui/.env` 
 - **The provider** says who the person is: their email, checked by WorkOS. An optional provider group (`OIDC_GROUP`, off by default) can also be required in the ID token's groups claim; Okta can put one there (with `OIDC_SCOPES="openid profile email groups"`), WorkOS cannot.
 - **The admin list.** [`admins.json`](admins.json) (`UI_ADMINS_FILE` overrides the path) lists the emails that are the lab. Everyone else the provider signs in is the auditor. The file is committed with the code, so the split is decided in the repository: `make admin EMAIL=…` (or `REMOVE=1`), commit, deploy.
 
-The change log records the part of the email before the `@`. Taking a person off the admin list takes effect when their cookie expires. Log out ends the UI session; WorkOS keeps its own, so the next sign-in picks the same person unless you use a private window (Okta, which has an end-session endpoint, gets a full sign-out).
+- **The email lists**, when set, replace the admin list. `UI_LAB_EMAILS` and `UI_AUDITOR_EMAILS` are comma lists of addresses, set in the service's environment. With either one set, the provider signs in only an email on one of the two lists, as that list's party, and only when the ID token says `email_verified` is true. Any other email is refused on the Log in page, and `admins.json` is not read. A variable set to nothing counts as set, so both empty refuses everyone. An entry that is not an address, or an address on both lists, stops the server at start. Unset, sign-in is as described above; the start log says which of the two holds. Addresses are compared whole and without case; a domain cannot be listed. The lists cover the provider only: a local account still gets in with its password.
+
+The change log records the part of the email before the `@`. Taking a person off the admin list or an email list takes effect when their cookie expires. Log out ends the UI session; WorkOS keeps its own, so the next sign-in picks the same person unless you use a private window (Okta, which has an end-session endpoint, gets a full sign-out).
 
 The WorkOS side is one Connect application (OAuth, first-party, confidential, redirect URI `<ui>/login/callback`) with a credential; the issuer is the environment's AuthKit domain. The one for the AIAB › Staging environment exists already; its IDs and the exact clicks are in [docs/OIDC_AUTH_MIGRATION.md](../docs/OIDC_AUTH_MIGRATION.md), which is also the plan for moving a deployment from local accounts.
 
@@ -179,6 +181,22 @@ The UI is one Docker container with a persistent disk. [`../render.yaml`](../ren
 
 What lives where: the image holds the UI code and the static part it imports; the disk holds the checkout the UI edits (`/data/repo`), the accounts, the trust file and the runs. Redeploys replace the image and keep the disk. `AIAB_CHECKOUT_BRANCH` is the branch whose release pins and trust file the UI works with. Agreement drafts live on that disk and never reach GitHub.
 
+### A second service from production's image
+
+The same image can serve a second group of people, for example another organisation, as a separate Render service. The code is shared; the settings, the disk and the people are the service's own.
+
+1. Create an image-backed web service from `ghcr.io/lucid-computing/aiab-ui:production` with its own disk at `/data`.
+2. Set, for this service only:
+   - `UI_SESSION_SECRET`: a new random value. A cookie from a service with the same secret is accepted here.
+   - `UI_LAB_EMAILS` and `UI_AUDITOR_EMAILS`: the people who may sign in, and their party ([Login](#login)). Without them anyone the provider signs in is the auditor here.
+   - `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and this service's `<url>/login/callback` among the application's redirect URIs.
+   - `AIAB_REPO`, `AIAB_CHECKOUT_BRANCH=production`, `AIAB_AUTO_PULL=1`: the release pins and trust file of the box it runs on.
+   - `AIAB_LOG_SOURCES=prod` with `AIAB_LOG_SERVER_URL` and `AIAB_LOG_SERVER_KEY` of this group's own log server; `LAB_TOKEN` and `LOGGER_KEY` for the Runs screen, as on the first service.
+3. Leave unset whatever belongs to the first service's people: its log keys and log server (`AIAB_LOG_KEY`, `AIAB_PROXY_KEY`, `AIAB_PROXY_SERVER_*`), `AIAB_PLANT_HUB_*`, `AIAB_SLACK_EXPORT_KEY`, `AIAB_GITHUB_EXPORT_KEY`, `AIAB_LOG_OWNERS`, `ANTHROPIC_API_KEY` (plan chat sends the plan to Anthropic), `AIAB_FEEDBACK_EMAIL_TO`, and `UI_BOOTSTRAP_ACCOUNTS` (each local account is a way in that the email lists do not cover). Give `GITHUB_TOKEN` no value, or a token that can only read: with one that can push, a lab member here can submit a new lab root, and the release that follows replaces the root for both groups. These settings and the disk are the separation; no code tells the two groups' data apart.
+4. Put the service's deploy hook in the repository secret `RENDER_DEPLOY_HOOK_URL_PRODUCTION_2`. Every production build of the image is then deployed to both services (`.github/workflows/build-ui-image.yml`); without the secret the second one is skipped.
+
+Both services send runs to the same box, which holds one lab root and one auditor root and cannot tell the two groups apart. With `AIAB_LAB_ROOT_KEY` or `AIAB_AUDITOR_ROOT_KEY` set here, a key this service certifies signs as that party for either group's agreements. Setting `UI_LAB_EMAILS` or `UI_AUDITOR_EMAILS` on the first service takes the same care as here: list everyone who must keep access before the deploy.
+
 To try the container locally against a throwaway bare repository instead of GitHub:
 
 ```sh
@@ -188,7 +206,7 @@ docker run --rm -p 8090:8090 -v /path/to/origin.git:/origin.git -v aiab-data:/da
   -e AIAB_CHECKOUT_BRANCH=ui-design -e UI_BOOTSTRAP_ACCOUNTS=teddy:lab:lab-pass-123 aiab-ui
 ```
 
-Environment, for any host: `AIAB_AGREEMENTS_DIR` (default `../agreements`), `AIAB_GIT_DIR` (the repository key submissions push from, default the checkout), `AIAB_DEPLOY_BASE` (base branch for key PRs, default `production`), `AIAB_TRUST_FILE` (default the checkout's `static/aiab/baked/trust.json`; set it to a dev trust file for local signing with dev keys), `AIAB_BOX_URL` (default the host in the release pins), `AIAB_RUNS_DIR`, `AIAB_DEMO_KEYS`, `AIAB_RELEASE_FILE`, `AIAB_PUSH_DRAFTS`, `AIAB_AUTO_PULL` (fast-forward the checkout to its remote branch every minute when clean; on by default on Render), `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (WorkOS or other OpenID Connect login; `OIDC_PROVIDER_NAME`, default `WorkOS`, names it on the login page; `OIDC_GROUP`, off by default; `OIDC_SCOPES`, default `openid profile email`; `UI_ADMINS_FILE`, default `ui/admins.json`; `UI_ACCOUNTS_FILE`, default `ui/accounts.json`, holds local password accounts, which work with or without the provider), `UI_SESSION_SECRET` (random per start if unset). The container's entrypoint sets the path variables from `AIAB_DATA` (default `/data`). No private signing key is ever configured on the server.
+Environment, for any host: `AIAB_AGREEMENTS_DIR` (default `../agreements`), `AIAB_GIT_DIR` (the repository key submissions push from, default the checkout), `AIAB_DEPLOY_BASE` (base branch for key PRs, default `production`), `AIAB_TRUST_FILE` (default the checkout's `static/aiab/baked/trust.json`; set it to a dev trust file for local signing with dev keys), `AIAB_BOX_URL` (default the host in the release pins), `AIAB_RUNS_DIR`, `AIAB_DEMO_KEYS`, `AIAB_RELEASE_FILE`, `AIAB_PUSH_DRAFTS`, `AIAB_AUTO_PULL` (fast-forward the checkout to its remote branch every minute when clean; on by default on Render), `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (WorkOS or other OpenID Connect login; `OIDC_PROVIDER_NAME`, default `WorkOS`, names it on the login page; `OIDC_GROUP`, off by default; `OIDC_SCOPES`, default `openid profile email`; `UI_ADMINS_FILE`, default `ui/admins.json`; `UI_LAB_EMAILS` and `UI_AUDITOR_EMAILS`, unset by default, the only emails the provider signs in and their party; `UI_ACCOUNTS_FILE`, default `ui/accounts.json`, holds local password accounts, which work with or without the provider), `UI_SESSION_SECRET` (random per start if unset). The container's entrypoint sets the path variables from `AIAB_DATA` (default `/data`). No private signing key is ever configured on the server.
 
 ## Integration contract with the box (from master, Jon)
 

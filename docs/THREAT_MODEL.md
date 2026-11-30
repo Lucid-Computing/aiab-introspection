@@ -185,6 +185,9 @@ means checked in the code, PLAUSIBLE means reasoned:
 5. **Login means auditor (high, CONFIRMED).** `ui/server/auth.py` treats every admitted
    login that is not in `admins.json` as the auditor. With automatic certificates, that
    is a permanent auditor key. Needed: explicit authorization to represent the party.
+   A service with `UI_LAB_EMAILS` or `UI_AUDITOR_EMAILS` set admits only the listed,
+   verified emails, each as the party it is listed under; on a service without them this
+   finding stands.
 6. **No revocation; insiders keep their keys (high, CONFIRMED).** A departed or malicious
    member keeps a valid certificate until the root rotates, and an older box image still
    accepts it after. One insider cannot forge the other party's signature, but can abuse
