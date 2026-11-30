@@ -1,7 +1,7 @@
 {
   "schema": "aiab-baked-manifest/v1",
   "aiab_id": "aiab-baked-audit",
-  "image_digest": "sha256:ee555194c7d1896ca158fc38440ab671ac9511aa15b0c955e5fadb26e352b9b0",
+  "image_digest": "sha256:062b7d3657d74935192995e732f954fd6826417d0b255b577e7e892ee27295a8",
   "restrictions": {
     "version": "0.2.0",
     "plan_format": "aiab-plan-ir/v0",
