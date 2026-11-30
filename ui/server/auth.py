@@ -9,7 +9,9 @@ issues the same ``SessionSigner`` cookie as before, carrying the party. Which pa
 are is the UI's own business: the emails in ``admins.json`` are the lab, everyone else the
 provider signs in is the auditor; ``python -m server.auth admin EMAIL`` edits the list. A
 provider group can gate access as well (``group=``, read from the ID token's groups claim;
-Okta puts one there, WorkOS does not).
+Okta puts one there, WorkOS does not). With UI_LAB_EMAILS or UI_AUDITOR_EMAILS set, those
+two lists decide instead: a verified email on one of them gets in as that party, any other
+is refused, and ``admins.json`` is not read.
 
 Any OpenID Connect provider with a discovery document works; WorkOS AuthKit is the one this
 runs against; the test suite also covers the Okta shape (a groups claim). Local accounts
@@ -215,7 +217,9 @@ def save_admin(path: Path, email: str, admin: bool) -> None:
 class OidcLogin:
     """The authorization code flow against one OpenID Connect provider. ``group`` is the
     provider group that may use the UI (empty: anyone the provider signs in); emails in
-    ``admins_file`` are the lab, everyone else the auditor. ``transport`` is for tests."""
+    ``admins_file`` are the lab, everyone else the auditor. ``allowed`` (email to party),
+    when given, replaces both rules: only its emails get in, each as the party it names,
+    and only when the provider says the email is verified. ``transport`` is for tests."""
 
     def __init__(
         self,
@@ -224,6 +228,7 @@ class OidcLogin:
         client_secret: str,
         *,
         admins_file: Path,
+        allowed: dict[str, str] | None = None,
         group: str | None = None,
         groups_claim: str = "groups",
         scopes: str = "openid profile email",
@@ -234,6 +239,7 @@ class OidcLogin:
         self.client_id = client_id
         self._secret = client_secret
         self.admins_file = admins_file
+        self.allowed = allowed
         self.group = group or None
         self.groups_claim = groups_claim
         self.scopes = scopes
@@ -357,9 +363,22 @@ class OidcLogin:
 
     def account(self, claims: dict[str, Any]) -> Account:
         """The ID token's holder as an Account: in the group (when one is set); lab when the
-        email is in admins.json, auditor otherwise; the username is the login's local part."""
+        email is in admins.json, auditor otherwise; the username is the login's local part.
+        With a list of allowed emails, the party is the list's, and an email that is not
+        verified or not listed is refused."""
         login = claims.get("preferred_username") or claims.get("email") or claims["sub"]
         email = (claims.get("email") or login).strip().lower()
+        if self.allowed is not None:
+            # Only the email claim counts here, never another claim that looks like one, and
+            # the username comes from it too: it decides whose sessions an auditor sees.
+            email = login = str(claims.get("email") or "").strip().lower()
+            if not email:
+                raise LoginError("The identity provider sent no email for this login.")
+            if claims.get("email_verified") is not True:
+                raise LoginError(
+                    f"The identity provider does not say {email} is verified. Verify the"
+                    " email there, then sign in again."
+                )
         if self.group:
             groups = claims.get(self.groups_claim) or []
             if isinstance(groups, str):
@@ -369,7 +388,15 @@ class OidcLogin:
                     f"{login} is signed in but not in the {self.group} group. Ask the"
                     " identity provider's administrator to add you."
                 )
-        party = "lab" if email in load_admins(self.admins_file) else "auditor"
+        if self.allowed is None:
+            party = "lab" if email in load_admins(self.admins_file) else "auditor"
+        elif email in self.allowed:
+            party = self.allowed[email]
+        else:
+            raise LoginError(
+                f"{email} is signed in but not on this UI's list of users. Ask its operator"
+                " to add you."
+            )
         username = login.split("@", 1)[0] if "@" in login else login
         name = claims.get("name") or " ".join(
             filter(None, [claims.get("given_name"), claims.get("family_name")])

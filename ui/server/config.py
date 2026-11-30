@@ -133,6 +133,12 @@ class Settings:
     oidc_groups_claim: str = "groups"
     oidc_scopes: str = "openid profile email"
     admins_file: Path = UI_ROOT / "admins.json"  # {"admin": [emails]}: the lab
+    # UI_LAB_EMAILS and UI_AUDITOR_EMAILS: the emails the provider may sign in, each with its
+    # party. Set (either one, even empty), sign-in refuses an email outside the two lists or
+    # one the provider has not verified, and admins_file is not read. None: both unset,
+    # anyone the provider signs in gets in. One image can so serve two services with
+    # different people. Local accounts are not on this list.
+    signin_emails: dict[str, str] | None = None
     # Signatures are checked against production's trust file as GitHub serves it, the same
     # file the plan check and the next release use; the copy on disk stands in only when
     # GitHub has not answered. Off when AIAB_TRUST_FILE names a dev trust file.
@@ -261,6 +267,7 @@ def load_settings() -> Settings:
         oidc_groups_claim=env.get("OIDC_GROUPS_CLAIM", "groups").strip(),
         oidc_scopes=env.get("OIDC_SCOPES", "openid profile email").strip(),
         admins_file=Path(env.get("UI_ADMINS_FILE", UI_ROOT / "admins.json")).resolve(),
+        signin_emails=signin_emails_from_env(env),
         feedback_dir=Path(env.get("AIAB_FEEDBACK_DIR", UI_ROOT / "feedback")).resolve(),
         feedback_email_to=env.get("AIAB_FEEDBACK_EMAIL_TO", "").strip() or None,
         feedback_email_from=env.get("AIAB_FEEDBACK_EMAIL_FROM", "").strip() or None,
@@ -271,6 +278,37 @@ def load_settings() -> Settings:
         smtp_user=env.get("AIAB_SMTP_USER", "").strip() or None,
         smtp_password=env.get("AIAB_SMTP_PASSWORD", "") or None,
     )
+
+
+def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
+    """UI_LAB_EMAILS and UI_AUDITOR_EMAILS, comma lists of email addresses, as a map of
+    lower-cased email to party. None when neither variable is set: sign-in is then open to
+    anyone the provider signs in. With either one set, even to nothing, only the listed
+    emails get in. An entry that is not an address, or an address on both lists, raises, so
+    the server does not start with a list that means something else than was written. So
+    do two addresses with the same part before the @: that part is the username, and the
+    username decides whose log sessions an auditor sees."""
+    if "UI_LAB_EMAILS" not in env and "UI_AUDITOR_EMAILS" not in env:
+        return None
+    listed: dict[str, str] = {}
+    usernames: dict[str, str] = {}
+    for party, name in (("lab", "UI_LAB_EMAILS"), ("auditor", "UI_AUDITOR_EMAILS")):
+        for entry in env.get(name, "").split(","):
+            email = entry.strip().lower()
+            if not email:
+                continue
+            local, _, domain = email.partition("@")
+            if not local or not domain or "@" in domain or len(email.split()) != 1:
+                raise ValueError(f"{name}: {entry.strip()!r} is not an email address")
+            if listed.get(email, party) != party:
+                raise ValueError(f"{email} is in both UI_LAB_EMAILS and UI_AUDITOR_EMAILS")
+            if usernames.setdefault(local, email) != email:
+                raise ValueError(
+                    f"{usernames[local]} and {email} would both be the user {local!r};"
+                    " list one address per person"
+                )
+            listed[email] = party
+    return listed
 
 
 def log_owners_from_env(env: Mapping[str, str]) -> dict[str, tuple[str, ...]]:
