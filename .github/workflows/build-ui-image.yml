@@ -4,7 +4,10 @@
 # tagged with the commit and the branch name (production also as latest), then asks that
 # branch's Render service to deploy the exact digest through its deploy hook (repository
 # secrets RENDER_DEPLOY_HOOK_URL for production, RENDER_DEPLOY_HOOK_URL_STAGING for staging;
-# without a hook the image is pushed but not deployed). The UI carries the box's own code
+# without a hook the image is pushed but not deployed). Production's image can run as a
+# second service with its own settings, disk and people (ui/README.md, "A second service
+# from production's image"): RENDER_DEPLOY_HOOK_URL_PRODUCTION_2 is that service's hook, and
+# every production build is deployed to both. The UI carries the box's own code
 # (static/aiab) for the plan checks on its pages, so it is built from the same branch as the
 # box it serves. Master is never deployed; a manual run on it only pushes a :master tag.
 name: Build agreement UI image
@@ -64,23 +67,34 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           # Links the package to this repository, so this workflow's token may push to it.
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-      - name: Deploy the digest on this branch's Render service
+      - name: Deploy the digest on this branch's Render services
         env:
           HOOK_PRODUCTION: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          HOOK_PRODUCTION_2: ${{ secrets.RENDER_DEPLOY_HOOK_URL_PRODUCTION_2 }}
           HOOK_DEV: ${{ secrets.RENDER_DEPLOY_HOOK_URL_DEV }}
           HOOK_STAGING: ${{ secrets.RENDER_DEPLOY_HOOK_URL_STAGING }}
           REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
         run: |
           echo "$REF" >> "$GITHUB_STEP_SUMMARY"
+          # Pairs of a service's name and its hook. Each service is asked on its own: one
+          # that has no hook, or refuses, does not keep the digest from the other.
           case "$GITHUB_REF_NAME" in
-            production) HOOK="$HOOK_PRODUCTION" ;;
-            dev) HOOK="$HOOK_DEV" ;;
-            staging) HOOK="$HOOK_STAGING" ;;
-            *) HOOK="" ;;
+            production) set -- production "$HOOK_PRODUCTION" "production's second service" "$HOOK_PRODUCTION_2" ;;
+            dev) set -- dev "$HOOK_DEV" ;;
+            staging) set -- staging "$HOOK_STAGING" ;;
+            *) set -- "$GITHUB_REF_NAME" "" ;;
           esac
-          if [ -z "$HOOK" ]; then
-            echo "No deploy hook for $GITHUB_REF_NAME; image pushed, not deployed" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          curl -fsS -X POST -G "$HOOK" --data-urlencode "imgURL=$REF" -o /dev/null
-          echo "Render deploy requested for $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          FAILED=0
+          while [ "$#" -gt 0 ]; do
+            NAME=$1 HOOK=$2
+            shift 2
+            if [ -z "$HOOK" ]; then
+              echo "No deploy hook for $NAME; image pushed, not deployed" >> "$GITHUB_STEP_SUMMARY"
+            elif curl -fsS -X POST -G "$HOOK" --data-urlencode "imgURL=$REF" -o /dev/null; then
+              echo "Render deploy requested for $NAME" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Render deploy request failed for $NAME" >> "$GITHUB_STEP_SUMMARY"
+              FAILED=1
+            fi
+          done
+          exit "$FAILED"
