@@ -41,7 +41,8 @@ def workflow(repo, name, ref, output, *inputs):
             "Workflow dispatch did not return a run ID; inspect GitHub before retrying"
         )
     run_id = match[1]
-    deadline = time.monotonic() + 1800
+    start = time.monotonic()
+    deadline = start + 1800
     while time.monotonic() < deadline:
         try:
             state = json.loads(
@@ -57,7 +58,9 @@ def workflow(repo, name, ref, output, *inputs):
                 )
             )
         except RuntimeError:
-            # GitHub can answer "not found" for a run it dispatched seconds ago; ask again.
+            # GitHub can refuse to show a run for a while after the dispatch returned its ID.
+            if time.monotonic() - start > 120:
+                raise
             time.sleep(10)
             continue
         if state["status"] == "completed":
