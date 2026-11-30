@@ -285,10 +285,13 @@ def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
     lower-cased email to party. None when neither variable is set: sign-in is then open to
     anyone the provider signs in. With either one set, even to nothing, only the listed
     emails get in. An entry that is not an address, or an address on both lists, raises, so
-    the server does not start with a list that means something else than was written."""
+    the server does not start with a list that means something else than was written. So
+    do two addresses with the same part before the @: that part is the username, and the
+    username decides whose log sessions an auditor sees."""
     if "UI_LAB_EMAILS" not in env and "UI_AUDITOR_EMAILS" not in env:
         return None
     listed: dict[str, str] = {}
+    usernames: dict[str, str] = {}
     for party, name in (("lab", "UI_LAB_EMAILS"), ("auditor", "UI_AUDITOR_EMAILS")):
         for entry in env.get(name, "").split(","):
             email = entry.strip().lower()
@@ -299,6 +302,11 @@ def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
                 raise ValueError(f"{name}: {entry.strip()!r} is not an email address")
             if listed.get(email, party) != party:
                 raise ValueError(f"{email} is in both UI_LAB_EMAILS and UI_AUDITOR_EMAILS")
+            if usernames.setdefault(local, email) != email:
+                raise ValueError(
+                    f"{usernames[local]} and {email} would both be the user {local!r};"
+                    " list one address per person"
+                )
             listed[email] = party
     return listed
 
