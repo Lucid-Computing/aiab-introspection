@@ -411,6 +411,27 @@ def test_an_unlisted_email_is_refused_on_the_login_page_with_no_cookie(okta, cli
     assert response.status_code == 200 and web.COOKIE not in response.cookies
 
 
+def test_with_no_auditor_list_any_other_verified_email_is_the_auditor(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", {"noor@partner.example": "lab", "*": "auditor"})
+    sam = callback(
+        client, okta, email="sam@else.example", preferred_username=None, email_verified=True
+    )
+    assert web.signer.read(sam.cookies[web.COOKIE])["party"] == "auditor"
+    assert web.signer.read(sam.cookies[web.COOKIE])["username"] == "sam"
+    # The lab stays the lab; teddy, in admins.json, is not the lab here.
+    noor = callback(client, okta, email="noor@partner.example", email_verified=True)
+    assert web.signer.read(noor.cookies[web.COOKIE])["party"] == "lab"
+    teddy = callback(client, okta, email_verified=True)
+    assert web.signer.read(teddy.cookies[web.COOKIE])["party"] == "auditor"
+    # Unverified is still refused.
+    response = callback(client, okta, email="sam@else.example", email_verified=False)
+    assert web.COOKIE not in response.cookies and "is verified" in response.text
+    # Another address with a listed person's user name would share their sessions: refused.
+    response = callback(client, okta, email="noor@evil.example", email_verified=True)
+    assert web.COOKIE not in response.cookies
+    assert "already has the user name" in response.text and "noor@evil.example" in response.text
+
+
 @pytest.mark.parametrize("verified", [None, False, "true", 1])
 def test_a_listed_email_the_provider_has_not_verified_is_refused(
     okta, client, monkeypatch, verified
@@ -460,8 +481,14 @@ def test_the_lists_come_from_the_environment():
     from server.config import signin_emails_from_env as lists
 
     assert lists({}) is None  # unset: anyone the provider signs in, as before
-    assert lists({"UI_LAB_EMAILS": ""}) == {}  # set to nothing: nobody
+    assert lists({"UI_LAB_EMAILS": "", "UI_AUDITOR_EMAILS": ""}) == {}  # both empty: nobody
     assert lists({"UI_AUDITOR_EMAILS": " , "}) == {}
+    # No auditor list: every other verified email is the auditor.
+    assert lists({"UI_LAB_EMAILS": "Noor@Partner.example"}) == {
+        "noor@partner.example": "lab",
+        "*": "auditor",
+    }
+    assert lists({"UI_LAB_EMAILS": ""}) == {"*": "auditor"}
     assert lists(
         {
             "UI_LAB_EMAILS": "Noor@Partner.example, noor@partner.example",
