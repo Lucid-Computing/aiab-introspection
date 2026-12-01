@@ -73,10 +73,12 @@ async def lifespan(_: FastAPI):
     elif settings.signin_emails is None:
         print("login: anyone the provider signs in gets in (no UI_LAB_EMAILS, UI_AUDITOR_EMAILS)")
     else:
-        parties = list(settings.signin_emails.values())
+        listed = settings.signin_emails
+        parties = [party for email, party in listed.items() if email != "*"]
+        others = "any other verified email as the auditor" if "*" in listed else "no other"
         print(
             f"login: the provider signs in {parties.count('lab')} lab and"
-            f" {parties.count('auditor')} auditor email(s), no other"
+            f" {parties.count('auditor')} auditor email(s), {others}"
             " (UI_LAB_EMAILS, UI_AUDITOR_EMAILS)"
         )
     try:

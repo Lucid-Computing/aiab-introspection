@@ -134,10 +134,12 @@ class Settings:
     oidc_scopes: str = "openid profile email"
     admins_file: Path = UI_ROOT / "admins.json"  # {"admin": [emails]}: the lab
     # UI_LAB_EMAILS and UI_AUDITOR_EMAILS: the emails the provider may sign in, each with its
-    # party. Set (either one, even empty), sign-in refuses an email outside the two lists or
-    # one the provider has not verified, and admins_file is not read. None: both unset,
-    # anyone the provider signs in gets in. One image can so serve two services with
-    # different people. Local accounts are not on this list.
+    # party. Set (either one, even empty), sign-in refuses an email the provider has not
+    # verified, and admins_file is not read. UI_AUDITOR_EMAILS unset puts "*": "auditor" in
+    # the map: every other verified email is the auditor. Set, even empty, it refuses an
+    # email outside the two lists. None: both unset, anyone the provider signs in gets in.
+    # One image can so serve two services with different people. Local accounts are not on
+    # this list.
     signin_emails: dict[str, str] | None = None
     # Signatures are checked against production's trust file as GitHub serves it, the same
     # file the plan check and the next release use; the copy on disk stands in only when
@@ -283,8 +285,10 @@ def load_settings() -> Settings:
 def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
     """UI_LAB_EMAILS and UI_AUDITOR_EMAILS, comma lists of email addresses, as a map of
     lower-cased email to party. None when neither variable is set: sign-in is then open to
-    anyone the provider signs in. With either one set, even to nothing, only the listed
-    emails get in. An entry that is not an address, or an address on both lists, raises, so
+    anyone the provider signs in. With only UI_LAB_EMAILS set, the map also holds
+    ``"*": "auditor"``: the listed emails are the lab and every other verified email the
+    auditor. With UI_AUDITOR_EMAILS set, even to nothing, only the listed emails get in. An
+    entry that is not an address, or an address on both lists, raises, so
     the server does not start with a list that means something else than was written. So
     do two addresses with the same part before the @: that part is the username, and the
     username decides whose log sessions an auditor sees."""
@@ -308,6 +312,8 @@ def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
                     " list one address per person"
                 )
             listed[email] = party
+    if "UI_AUDITOR_EMAILS" not in env:
+        listed["*"] = "auditor"  # no entry has this key: an entry must hold an @
     return listed
 
 

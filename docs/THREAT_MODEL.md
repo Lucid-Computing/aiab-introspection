@@ -186,7 +186,9 @@ means checked in the code, PLAUSIBLE means reasoned:
    login that is not in `admins.json` as the auditor. With automatic certificates, that
    is a permanent auditor key. Needed: explicit authorization to represent the party.
    A service with `UI_LAB_EMAILS` or `UI_AUDITOR_EMAILS` set admits through the provider
-   only the listed, verified emails, each as the party it is listed under. Local password
+   only verified emails: the listed ones as the party they are listed under, and, when
+   `UI_AUDITOR_EMAILS` is unset, every other one as the auditor. Without an auditor list
+   this finding stands for the auditor side: whoever the provider admits is the auditor. Local password
    accounts are not covered by the lists, and a session issued before a list changed
    lasts until its cookie expires. On a service without the lists this finding stands.
 6. **No revocation; insiders keep their keys (high, CONFIRMED).** A departed or malicious
