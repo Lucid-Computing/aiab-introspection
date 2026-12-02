@@ -54,7 +54,7 @@ export const OP_LABELS: Record<string, string> = {
   at_most: "at most",
 };
 
-const AGENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const AGENT_RE = /^[A-Za-z0-9._+@-]{1,128}$/;
 const UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /** A UTC time the box can read: a real date, year 1 or later (Python's datetime). */
@@ -100,7 +100,7 @@ export function ruleIssue(rule: Rule): string | null {
   if (field === "kind" && values.some((v) => !(RECORD_KINDS as readonly string[]).includes(v)))
     return `record kinds are ${RECORD_KINDS.join(", ")}`;
   if (field === "agent" && values.some((v) => !AGENT_RE.test(v)))
-    return "an agent id is letters, digits, _ and -, up to 128";
+    return "an agent id is letters, digits, and . _ + @ -, up to 128";
   if (field === "session" && values.some((v) => [...v].length < 1 || [...v].length > 256))
     return "a session id is 1 to 256 characters";
   return null;
