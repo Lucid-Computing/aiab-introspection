@@ -751,3 +751,20 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4 { font-weight: 600; }
 .label, .table th, .card-header, .kv th, .field label, .tab, .badge { font-weight: 400; }
 /* Wide tracking is for mono capitals only; the sans controls keep their natural spacing. */
 .nav-link, .chip, .tab, .nav-links .chip { letter-spacing: 0; }
+
+/* ---- Lucid design kit: soft corners ----
+   swiss.css sets every radius to 0 with !important, so these must be !important too.
+   Controls 7px, tags 4px, panels 14px; a strip at the top of a panel follows its corners. */
+:root { --radius-control: 7px; --radius-tag: 4px; --radius-panel: 14px; }
+.btn, .field input, .field textarea, .field select, textarea.code, textarea.prose, textarea.question,
+.sel-btn, .logs-filters select, .logs-filters input, .window input, .window select, .sign-root input,
+.nav-links .chip, pre.cmd, .fb-choice, .fb-banner, .fb-banner .btn, .postit,
+.CodeMirror.cm-s-aiab { border-radius: var(--radius-control) !important; }
+.sel.is-open .sel-btn { border-bottom-left-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+.sel-list { border-radius: 0 0 var(--radius-control) var(--radius-control) !important; }
+.badge, .tag, code.hash, .env-tag { border-radius: var(--radius-tag) !important; }
+.card, .panel, .notice, .table-wrap, details.info, .vflow-body, .modal, .fb-menu, .form-message,
+.result-records, .builder { border-radius: var(--radius-panel) !important; }
+.stepper li a { border-radius: var(--radius-control) !important; }
+.card-header { border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0 !important; }
+.table-wrap { overflow: hidden; overflow-x: auto; }

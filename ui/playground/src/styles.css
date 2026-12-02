@@ -314,3 +314,8 @@ details.f > summary { cursor: pointer; }
 /* AND and OR: one row per input port, its letter beside the block it reads. */
 .port-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: var(--space-2); }
 .port-k { height: 32px; line-height: 30px; box-sizing: border-box; text-align: center; font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--ink-1); background: var(--paper-2); border: var(--border-strong); }
+
+/* Lucid design kit: soft corners (swiss.css zeroes every radius with !important). */
+.pn, .newblock, .toast, .seg, .insp-py, .chip-t, .chip-on, .rule-case, .port-k,
+.app input:not([type="checkbox"]), .app select, .app textarea, .react-flow__controls { border-radius: 7px !important; }
+.react-flow__node { border-radius: 7px; }
