@@ -294,7 +294,7 @@ function settingsOf(node: PlanNode): Record<string, unknown> {
   }
 }
 
-/** The block as a Python file. A Code block is its own code, and so is a Query format block. */
+/** The block as a Python file. A Code block is its own code, and so is a Query block. */
 export function blockPython(plan: Plan, node: PlanNode): string {
   const { inputs, output } = describeNode(plan, node);
   const bound = inputs.filter((i) => i.ref);

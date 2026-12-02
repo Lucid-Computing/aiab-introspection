@@ -493,7 +493,7 @@ describe("new blocks", () => {
   });
 });
 
-describe("Query format block (a Run Python node the builder writes)", () => {
+describe("Query block (a Code node the builder writes)", () => {
   const code = (c: string) => ({ ...addNode(simple(), "run_python").plan.nodes.at(-1)!, config: { code: c, output: QUERY_OUTPUT } }) as Plan["nodes"][number];
 
   it("round trips its two settings through the marker line", () => {

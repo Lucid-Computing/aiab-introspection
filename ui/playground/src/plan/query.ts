@@ -1,5 +1,5 @@
 /**
- * The Query format block: what one model question covers. It is not a node type of its own:
+ * The Query block: what one model question covers. It is not a node type of its own:
  * it is a Run Python node whose code starts with a marker line and whose body is generated
  * from the two settings in that line, so the plan format does not change. The body mirrors
  * `to_items` in static/aiab/baked/graph.py and passes the box's `check_code`.
@@ -18,7 +18,7 @@ export const QUERY_OUTPUT: Output = { name: "items", type: "Items", fields: {} }
 
 const MARK = /^# query-format per=(session|record) window=([1-9]\d*)$/;
 
-/** The settings of a Query format block, or null when the node is not one. */
+/** The settings of a Query block, or null when the node is not one. */
 export function parseQuery(node: PlanNode): Query | null {
   if (node.type !== "run_python") return null;
   const m = MARK.exec(node.config.code.split("\n", 1)[0]);
@@ -66,7 +66,7 @@ export function queryLine(q: Query): string {
   return `per session · ${q.window} record${q.window === 1 ? "" : "s"} per question`;
 }
 
-/** Add a Query format block, titled like the others ("Query format", then "Query format 2"). */
+/** Add a Query block, titled like the others ("Query", then "Query 2"). */
 export function addQuery(plan: Plan): { plan: Plan; id: string } {
   const id = freshId(plan, "query");
   const same = plan.nodes.filter(isQuery).length;

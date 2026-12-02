@@ -40,9 +40,9 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
 };
 
 /**
- * A kind as a person sees it: the node types, plus Query format (a Code block the builder
- * writes, see plan/query.ts), AND and OR (one node type, combine_logs, by its op), and
- * Filter (filter_logs asking the model; filter_logs by rules is Query).
+ * A kind as a person sees it: the node types, plus Query (a Code block the builder writes,
+ * see plan/query.ts), AND and OR (one node type, combine_logs, by its op), and Filter
+ * (filter_logs asking the model; filter_logs by rules is the old Rules filter).
  */
 export type BlockKind = NodeType | "query" | "and" | "or" | "filter_llm";
 

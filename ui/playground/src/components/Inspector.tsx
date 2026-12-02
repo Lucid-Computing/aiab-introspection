@@ -337,7 +337,7 @@ function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }
     );
   const label = (id: string) => plan.nodes.find((n) => n.id === id)?.title || id;
   const names = Object.keys(node.inputs);
-  // A Query format block reads one block; Code and LLM blocks may read several, each
+  // A Query block reads one block; Code and Audit (Free answer) blocks may read several, each
   // under the name their code or prompt uses.
   const single = isQuery(node);
   const named = !single && names.length > 0;
@@ -436,7 +436,7 @@ function InputLogsForm({ node, set }: { node: InputLogs; set: (n: PlanNode) => v
   );
 }
 
-/** A Query format block: its two settings rewrite the block's code. */
+/** A Query block: its two settings rewrite the block's code. */
 function QueryForm({ node, query, set }: { node: RunPython; query: Query; set: (n: PlanNode) => void }) {
   const put = (patch: Partial<Query>) =>
     set({ ...node, config: { ...node.config, code: queryCode({ ...query, ...patch }) } });
@@ -643,7 +643,7 @@ function ClassifierForm({
 }: {
   node: Classifier;
   set: (n: PlanNode) => void;
-  /** The input is already Items (a Query format block or another Items output): group_by and window are unused. */
+  /** The input is already Items (a Query block or another Items output): group_by and window are unused. */
   fromItems: boolean;
 }) {
   const c = node.config;
