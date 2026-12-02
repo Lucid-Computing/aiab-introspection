@@ -674,8 +674,8 @@ details.root-replace .sign-root { padding-top: var(--space-2); }
 
 /* ---- feedback: the button and menu, the form (base.html) and post-it notes (notes.js) ---- */
 /* The button sits over the bottom right of the window, about 80px tall with its label. The
-   extra padding lets the last content on a page scroll clear of it. Its circle is the one
-   exception to swiss.css's no-rounded-corners rule, by request. */
+   extra padding lets the last content on a page scroll clear of it. Its circle is round by
+   request; the other soft corners are in the design kit section at the end. */
 body.has-feedback main.page { padding-bottom: 136px; }
 .fb { position: fixed; right: var(--space-6); bottom: var(--space-4); z-index: 40; }
 .fb-button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: none; border: 0; color: var(--ink-1); font: inherit; cursor: pointer; }
@@ -772,3 +772,6 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4 { font-weight: 600; }
 /* ---- Lucid design kit: details ---- */
 :root { accent-color: var(--accent); }            /* native radios and checkboxes in cobalt */
 @media (max-width: 768px) { .nav-links { background: transparent; } }   /* the bar's paper shows through when the links wrap */
+/* On the ink banner of note mode, Cancel keeps its paper hover. */
+.fb-banner .btn--ghost:hover:not(:disabled) { background: var(--paper-1); border-color: var(--paper-1); color: var(--ink-1); }
+.selected-label { overflow-wrap: anywhere; }   /* long paths in a "Not ready" line wrap instead of widening the page */
