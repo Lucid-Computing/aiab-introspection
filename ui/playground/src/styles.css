@@ -1,4 +1,4 @@
-/* Playground layout on top of swiss.css + aiab.css: same tokens, no radius, hairlines. */
+/* Playground layout on top of swiss.css + aiab.css: same tokens, hairlines. */
 .app {
   --text-xs: 12px; --text-sm: 13px; --text-base: 14px;
   height: 100vh; display: grid; grid-template-rows: auto 1fr; overflow: hidden;
@@ -11,7 +11,7 @@ input, select, textarea {
   font: inherit; font-size: var(--text-sm); color: var(--ink-1); background: var(--paper-1);
   border: var(--border-strong); padding: 4px 6px; width: 100%; min-width: 0;
 }
-input[type="checkbox"] { width: auto; accent-color: var(--ink-1); }
+input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 textarea { resize: vertical; line-height: 1.45; }
 input.mono, textarea.mono-area { font-family: var(--font-mono); font-size: var(--text-xs); }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); outline-offset: -1px; }
@@ -52,7 +52,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); out
 .canvas { position: absolute; inset: 0; background: var(--paper-1); }
 .side { border-left: var(--border-hairline); overflow-y: auto; background: var(--paper-1); }
 /* With the text open, the selected block grows into a card over the diagram half. */
-.card-over { position: absolute; inset: 14px; overflow-y: auto; z-index: 5; background: var(--paper-1); border: 1px solid var(--ink-1); border-left-width: 6px; box-shadow: 4px 4px 0 0 var(--ink-1); }
+.card-over { position: absolute; inset: 14px; overflow-y: auto; z-index: 5; background: var(--paper-1); border: 1px solid var(--ink-1); border-left: 6px solid var(--accent); }
 
 /* ---- block rail: one icon per block kind; click adds, drag places ---- */
 .newblock { position: absolute; top: 12px; left: 12px; z-index: 6; display: flex; flex-direction: column; gap: 4px; padding: 4px; background: var(--paper-1); border: var(--border-strong); }
@@ -71,8 +71,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); out
 .newblock-more-items { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
 
 /* ---- blocks: fixed size (layout.ts NODE_W x NODE_H): kind, title, one line ---- */
-.pn { position: relative; box-sizing: border-box; width: 280px; height: 64px; padding: 7px 12px; background: var(--paper-1); border: 1px solid var(--rule-strong); font-size: var(--text-sm); }
-.pn.is-selected { border-color: var(--ink-1); box-shadow: 3px 3px 0 0 var(--ink-1); }
+.pn { position: relative; box-sizing: border-box; width: 280px; height: 64px; padding: 7px 12px; background: var(--paper-1); border: 1px solid var(--rule-strong); font-size: var(--text-sm); transition: border-color var(--duration-fast) var(--ease-mechanical), box-shadow var(--duration-fast) var(--ease-mechanical); }
+.pn.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .pn.has-error { border-color: var(--destructive); }
 .pn.is-unfinished { border-style: dashed; border-color: var(--ink-3); }
 .pn-kind { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--ink-3); line-height: 14px; }
@@ -220,7 +220,7 @@ details.f > summary { cursor: pointer; }
 .code-issues .mono { display: inline-block; min-width: 3.5em; color: var(--ink-3); }
 
 /* ---- toast ---- */
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 640px; background: var(--ink-1); color: var(--paper-1); padding: 8px 14px; font-size: var(--text-sm); border-left: 4px solid var(--amber); z-index: 50; cursor: pointer; box-shadow: var(--shadow-offset); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 640px; background: var(--ink-1); color: var(--paper-1); padding: 8px 14px; font-size: var(--text-sm); border-left: 4px solid var(--amber); z-index: 50; cursor: pointer; }
 .toast.error { border-left-color: var(--destructive); }
 
 @media (max-width: 900px) {
@@ -314,3 +314,8 @@ details.f > summary { cursor: pointer; }
 /* AND and OR: one row per input port, its letter beside the block it reads. */
 .port-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: var(--space-2); }
 .port-k { height: 32px; line-height: 30px; box-sizing: border-box; text-align: center; font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--ink-1); background: var(--paper-2); border: var(--border-strong); }
+
+/* Lucid design kit: soft corners (swiss.css zeroes every radius with !important). */
+.pn, .newblock, .toast, .seg, .insp-py, .chip-t, .chip-on, .rule-case, .port-k,
+.app input:not([type="checkbox"]), .app select, .app textarea, .react-flow__controls { border-radius: 7px !important; }
+.react-flow__node { border-radius: 7px; }
