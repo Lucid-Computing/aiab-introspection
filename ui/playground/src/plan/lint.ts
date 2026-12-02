@@ -56,7 +56,7 @@ export function lintPlan(plan: Plan): Issue[] {
     issues.push({ severity: "error", message: "The plan has no report: nothing would be disclosed" });
   if (reports.length > 1)
     reports.forEach((r) =>
-      err(r.id, at(plan.nodes.indexOf(r)), "A plan has exactly one report: Report or Report (old)"),
+      err(r.id, at(plan.nodes.indexOf(r)), "A plan has one report"),
     );
 
   plan.nodes.forEach((n, i) => {
@@ -67,7 +67,7 @@ export function lintPlan(plan: Plan): Issue[] {
           n.id,
           at(i, "inputs", name),
           `${n.id}.${name}: receives ${t}, but this node accepts ${acceptedTypes(n.type).join(" or ")}` +
-            (n.type === "final_report" ? ". Aggregate raw content first (Classifier or Run Python)." : ""),
+            (n.type === "final_report" ? ". Aggregate raw content first (Audit or Code)." : ""),
         );
     }
     switch (n.type) {

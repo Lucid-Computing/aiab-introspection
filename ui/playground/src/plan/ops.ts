@@ -125,21 +125,22 @@ export function freshId(plan: Plan, base: string): string {
   for (let k = 2; ; k++) if (!ids.has(`${base}_${k}`)) return `${base}_${k}`;
 }
 
+/** The title a new block starts with: the name the menu gives its kind (nodeMeta.ts). */
 const LABEL: Record<NodeType, string> = {
   input_logs: "Log Source",
-  filter_logs: "Filter",
+  filter_logs: "Rules filter",
   combine_logs: "Combine",
-  classifier: "Classifier",
-  run_python: "Run Python",
-  run_llm: "Run LLM",
-  final_report: "Report (old)",
+  classifier: "Audit",
+  run_python: "Code",
+  run_llm: "Audit",
+  final_report: "Report",
   records_report: "Report",
 };
 
-/** Add a block of this kind, titled like the others ("Classifier", then "Classifier 2"). */
+/** Add a block of this kind, titled like the others ("Audit", then "Audit 2", counting both Audit modes). */
 export function addNode(plan: Plan, type: NodeType): { plan: Plan; id: string } {
   const id = freshId(plan, ID_BASE[type]);
-  const same = plan.nodes.filter((n) => n.type === type).length;
+  const same = plan.nodes.filter((n) => LABEL[n.type] === LABEL[type]).length;
   const { id: i, type: t, ...rest } = newNode(type, id);
   const node = { id: i, type: t, title: same ? `${LABEL[type]} ${same + 1}` : LABEL[type], ...rest } as PlanNode;
   return { plan: { ...plan, nodes: [...plan.nodes, node] }, id };
@@ -154,7 +155,7 @@ export function addCombine(plan: Plan, op: "and" | "or"): { plan: Plan; id: stri
   return { plan: { ...plan, nodes: [...plan.nodes, node] }, id };
 }
 
-/** The settings a new Query (rules) or Filter (model) block starts with. */
+/** The settings a new Rules filter or Filter (the model answers) block starts with. */
 const RULES_DEFAULT: FilterRules = { mode: "rules", match: "all", exclude: false, rules: [] };
 const LLM_DEFAULT: FilterLlm = {
   mode: "llm",
@@ -170,12 +171,13 @@ const LLM_DEFAULT: FilterLlm = {
 };
 
 /**
- * Add a Query (filter_logs by rules) or a Filter (filter_logs asking the model): one node
- * type, two blocks, so the box runs both unchanged. Titled "Query", then "Query 2".
+ * Add a Filter (filter_logs asking the model) or a Rules filter (filter_logs by rules, kept
+ * for plans made with it and no longer in the menu): one node type, two blocks, so the box
+ * runs both unchanged. Titled "Filter", then "Filter 2".
  */
 export function addFilter(plan: Plan, mode: "rules" | "llm"): { plan: Plan; id: string } {
-  const base = mode === "rules" ? "query" : "filter";
-  const title = mode === "rules" ? "Query" : "Filter";
+  const base = mode === "rules" ? "rules" : "filter";
+  const title = mode === "rules" ? "Rules filter" : "Filter";
   const id = freshId(plan, base);
   const same = plan.nodes.filter((n) => n.type === "filter_logs" && n.config.mode === mode).length;
   const config = structuredClone(mode === "rules" ? RULES_DEFAULT : LLM_DEFAULT);

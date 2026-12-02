@@ -481,8 +481,8 @@ describe("new blocks", () => {
   it("are titled like the others, counting up per kind", () => {
     const a = addNode(samplePlan("simple"), "run_python");
     const b = addNode(a.plan, "run_python");
-    expect(a.plan.nodes.find((n) => n.id === a.id)!.title).toBe("Run Python");
-    expect(b.plan.nodes.find((n) => n.id === b.id)!.title).toBe("Run Python 2");
+    expect(a.plan.nodes.find((n) => n.id === a.id)!.title).toBe("Code");
+    expect(b.plan.nodes.find((n) => n.id === b.id)!.title).toBe("Code 2");
   });
 
   it("start unfinished, not broken: the only errors are the missing connections", () => {
@@ -587,11 +587,11 @@ describe("the wrapper as Python", () => {
 });
 
 describe("one block, two modes", () => {
-  it("adds Query and Filter as filter_logs by rules and by the model", () => {
+  it("adds Filter as filter_logs asking the model, and the old Rules filter by rules", () => {
     const q = addFilter(simple(), "rules");
     const f = addFilter(q.plan, "llm");
     const byId = (id: string) => f.plan.nodes.find((n) => n.id === id);
-    expect(byId(q.id)).toMatchObject({ type: "filter_logs", title: "Query", config: { mode: "rules" } });
+    expect(byId(q.id)).toMatchObject({ type: "filter_logs", title: "Rules filter", config: { mode: "rules" } });
     expect(byId(f.id)).toMatchObject({ type: "filter_logs", title: "Filter", config: { mode: "llm" } });
   });
 
