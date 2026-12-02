@@ -1,3 +1,4 @@
+import asyncio
 import subprocess
 import time
 
@@ -11,6 +12,23 @@ def test_key_summary_names_the_github_failure():
     label, tone, busy = ds._key_summary(info, False, "HTTP 401, token rejected for /x")
     assert "401" in label and "copy" in label
     assert tone == "bad" and not busy
+
+
+def test_no_token_asks_github_nothing_and_says_nothing(monkeypatch):
+    monkeypatch.setattr(ds, "_has_token", False)
+    monkeypatch.setattr(ds, "_answers", {})
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("GitHub was asked without a token")
+
+    monkeypatch.setattr(ds, "_fetch", boom)
+    settings = load_settings()
+    keys = asyncio.run(ds.keys(settings, {"lab": "L", "auditor": "A"}, None))
+    assert not keys["github"]
+    for party, info in keys["parties"].items():
+        assert info["label"] == "" and info["tone"] == "" and not info["busy"]
+        assert info["ui"] == {"lab": "L", "auditor": "A"}[party]
+    assert keys["ready"]
 
 
 def test_production_trust_cached_reads_the_last_answer(monkeypatch):
