@@ -36,7 +36,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from aiab.audit.protocol import DATE, AuditError
+from aiab.audit.protocol import DATE, SENDER_PATTERN, AuditError
 from aiab.baked.pattern import pattern_issue
 
 PLAN_VERSION = "aiab-plan-ir/v0"
@@ -119,7 +119,7 @@ FIELD_NAMES = {
     "time": "time",
     "length": "length",
 }
-AGENT_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+AGENT_RE = re.compile(SENDER_PATTERN.strip("^$"))
 # Times in rules are UTC, to the second: 2026-11-12T09:30:00Z.
 UTC_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 YES_NO = (
@@ -226,9 +226,7 @@ CONFIGS = {
                 {
                     "window_start": DATE,
                     "window_end": DATE,
-                    "agents": _list(
-                        {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}, unique=True
-                    ),
+                    "agents": _list({"type": "string", "pattern": SENDER_PATTERN}, unique=True),
                 },
                 optional=("window_start", "window_end"),
             ),
@@ -493,7 +491,7 @@ def rule_issue(rule: dict) -> str | None:
     if field == "kind" and any(v not in KINDS for v in value):
         return f"record kinds are {', '.join(KINDS)}"
     if field == "agent" and any(not AGENT_RE.fullmatch(v) for v in value):
-        return "an agent id is letters, digits, _ and -, up to 128"
+        return "an agent id is letters, digits, and . _ + @ -, up to 128"
     if field == "session" and any(not 1 <= len(v) <= 256 for v in value):
         return "a session id is 1 to 256 characters"
     return None
