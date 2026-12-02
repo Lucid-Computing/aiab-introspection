@@ -26,6 +26,7 @@ from aiab.audit.protocol import (
     DATE,
     ID,
     KEY,
+    SENDER,
     AuditError,
     canonical,
     closed,
@@ -45,7 +46,7 @@ SCOPE = closed(
         "window_end": DATE,
         "agents": {
             "type": "array",
-            "items": ID,
+            "items": SENDER,
             "minItems": 1,
             "uniqueItems": True,
         },
