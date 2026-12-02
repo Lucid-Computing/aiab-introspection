@@ -66,6 +66,12 @@ def closed(properties: dict, required: list | None = None) -> dict:
 DIGEST = {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
 TEXT = {"type": "string", "minLength": 1, "maxLength": 16384}
 ID = {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}
+# Who sent a logged call, and the session it belongs to. The logging proxy names a sender
+# after the part of their email before the @, which can hold . and + ("first.last",
+# "name+tag"); a call with no session gets one made from that name. The box only compares
+# these values, so they never become a path.
+SENDER_PATTERN = "^[A-Za-z0-9._+@-]{1,128}$"
+SENDER = {"type": "string", "pattern": SENDER_PATTERN}
 KEY = {"type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$"}
 DATE = {"type": "string", "format": "date-time", "maxLength": 32}
 SCOPE = closed(
