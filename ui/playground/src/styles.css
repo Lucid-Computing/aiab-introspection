@@ -11,7 +11,7 @@ input, select, textarea {
   font: inherit; font-size: var(--text-sm); color: var(--ink-1); background: var(--paper-1);
   border: var(--border-strong); padding: 4px 6px; width: 100%; min-width: 0;
 }
-input[type="checkbox"] { width: auto; accent-color: var(--ink-1); }
+input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 textarea { resize: vertical; line-height: 1.45; }
 input.mono, textarea.mono-area { font-family: var(--font-mono); font-size: var(--text-xs); }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); outline-offset: -1px; }

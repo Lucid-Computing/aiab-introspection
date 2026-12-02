@@ -768,3 +768,7 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4 { font-weight: 600; }
 .stepper li a { border-radius: var(--radius-control) !important; }
 .card-header { border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0 !important; }
 .table-wrap { overflow: hidden; overflow-x: auto; }
+
+/* ---- Lucid design kit: details ---- */
+:root { accent-color: var(--accent); }            /* native radios and checkboxes in cobalt */
+@media (max-width: 768px) { .nav-links { background: transparent; } }   /* the bar's paper shows through when the links wrap */
