@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active = "agreements" %}
-{% block head %}{% if keys and keys.busy and not key_wait %}<meta http-equiv="refresh" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
+{% block head %}{% if keys and keys.busy and not key_wait %}<meta name="live" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/agreements" class="link">← Agreements</a>{% if view %} · <a href="{{ base }}/plan" class="link">{{ view.plan_id }}</a>{% endif %}</p>
 <h1>Sign</h1>
@@ -44,7 +44,7 @@
         <input type="hidden" id="sig-{{ party }}" name="signature">
         <input type="hidden" id="cert-{{ party }}" name="certificate">
       </form>
-      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}">
+      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-live-keep>
         <p class="field-hint browser-key-note" hidden></p>
         <div data-state="unsupported" hidden>
           <p class="explain">This browser cannot make signing keys. Use a newer Safari, Firefox or Chrome.</p>

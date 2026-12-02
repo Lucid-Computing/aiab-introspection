@@ -1,15 +1,93 @@
 {% extends "base.html" %}
+{% set active = "how" %}
 {% block content %}
-<div class="home">
+<div class="home how">
 <h1>Snoopy</h1>
 <p class="lead">Using LLMs to provide privacy-preserving and verifiable audits.</p>
 
+<h2>The problem</h2>
+<p>For an auditor to get the full picture, one of the biggest challenges is that confidential information may not be accessible. To make sure a lab is pacing AI instead of secretly pursuing recursive self-improvement, to ensure AI is not used to build bioweapons, or even to check that users don't violate a company's AI usage policy, the ideal case would be that the auditor can read Slack messages, emails, training details, inference transcripts and so on. But much of that information contains sensitive data or IP, so the data owner won't be willing to hand it to the auditor.</p>
+
+<h2>The idea</h2>
+<p>Auditor-in-a-Box, a concept designed and written up by Roy Rinberg and Ben Penchas, creates a confidential environment that is run by a third party, can be verified against open-source code, and uses an LLM as the inspector. The auditor does not need to read the sensitive information, and the data owner does not need to hand their data to the auditor.</p>
+<p>Inside the environment, the audit follows a <strong>plan</strong> that the auditor and the data owner have agreed on and signed. The plan defines the log source, the questions the model asks, the report output and so on. The environment then executes the plan: the logs arrive encrypted, the LLM does the inspection, and only the report leaves. The data is protected, and what leaves the box is limited to a report that is agreed, signed and verifiable.</p>
+<p class="terms">Words used on this page. The <strong>enclave</strong>, also called the box, is the confidential virtual machine that runs the plan. The <strong>logger</strong> is the program next to the data owner's logs that sends them in. The <strong>plan</strong> is the agreed audit: which logs, which questions, what the report may hold.</p>
+
+<h2>Three parts</h2>
+<figure><img src="/assets/how/structure.png" alt="The plan (blue), the enclave and the logger (yellow), and the UI server between them" width="1200" height="618"></figure>
+<ul class="parts">
+  <li><strong>Static part (yellow).</strong> Covers how we fetch the logs (the logger, which is connected to the log source), how we receive the plan, and how we meet the security requirements: attestation, the confidential environment and log encryption.</li>
+  <li><strong>Plan part (blue).</strong> Defines the agreed, signed plan, including the range of the log source, the query format, the classification model, the prompt and so on.</li>
+  <li><strong>UI server.</strong> Acts as a bridge between the plan part and the static part. It gives both parties an easier way to reach agreement through a visual compute graph, and it carries messages between the two. This site is the UI server.</li>
+</ul>
+<p>The main reason for having these parts is that the plan keeps changing. The static part treats the plan like a library plugin, and it does not need to be rebuilt unless the provider has a security update or a party's root key changes.</p>
+
+<h2>Five steps</h2>
+<figure><img src="/assets/how/workflow.png" alt="The five steps: attest, make the plan, sign the plan, run the plan, run the audit and output the signed report" width="1200" height="787"></figure>
 <ol class="howto">
-  <li><span><strong>Only runs signed plans.</strong> The lab and the auditor agree on a plan and both sign it. The box runs nothing else.</span></li>
-  <li><span><strong>Checks what comes in.</strong> The box verifies the logger's signature on the records and reads only the logs the plan names.</span></li>
-  <li><span><strong>Only a short report comes out.</strong> The plan fixes what the report may hold, and the box signs it. The logs never leave.</span></li>
-  <li><span><strong>Attested.</strong> The box runs in a confidential VM. The chip states which image is running, and anyone can check it.</span></li>
+  <li><span><strong>Attestation.</strong> Both parties, the auditor and the data owner, use remote attestation to make sure the host is running the image that we built from the open-source repository, so that the enclave that will run the audit can be trusted.</span></li>
+  <li><span><strong>Making the plan.</strong> Both parties use the UI server to create their plan.</span></li>
+  <li><span><strong>Signing the plan.</strong> They sign the plan, so that neither party can run a plan without the other's consent, and so that the enclave can trust the plan by its signatures.</span></li>
+  <li><span><strong>Sending the plan and the logs.</strong> This starts when a user presses Run. The server asks the logger for the logs the plan selects. The logger checks the enclave's attestation, then encrypts the logs with the public key of the attested enclave, so that only the enclave can read them. The signed plan and the encrypted logs are then sent into the enclave.</span></li>
+  <li><span><strong>Running the audit and reporting.</strong> The enclave performs the audit defined in the plan on those logs and outputs a signed report, whose contents are also defined in the plan.</span></li>
 </ol>
+
+<h2>1. Attestation</h2>
+<p><strong>Attestation</strong> is the hardware's signed statement of exactly which image is running. It is what lets each party check the enclave without trusting us.</p>
+<figure><img src="/assets/how/attestation.png" alt="Develop, pin a release, GitHub measures and signs it, Tinfoil runs it and AMD measures it, both parties check the remote attestation" width="1200" height="761"></figure>
+<p>To build the prototype quickly, we use Tinfoil as our confidential computing provider, for both the confidential VM that runs our enclave and the attested model inference. To make the platform verifiable, we develop our framework and code in a public GitHub repository. Once we have made some progress, we pin a release with a configuration that fixes the image hash, the CVM version and so on. A GitHub Action provided by Tinfoil computes the expected measurement of the release, signs it through Sigstore with a certificate tied to the workflow in our repository, and publishes it. When we deploy the release on Tinfoil, Tinfoil fetches the configuration and the image from GitHub, and the AMD hardware computes the same measurement.</p>
+<p>The AMD chip keeps the measurement. When the auditor or the data owner asks the enclave for an attestation report, the chip puts the measurement in the report and signs it. They check that the report is signed by genuine AMD hardware and compare its measurement with the one published by the GitHub Action. If both match, they can be sure the hardware is running the expected release. In practice Tinfoil's open-source verifier library performs these checks: it runs in the logger before it encrypts anything, and in the auditor's own checking script.</p>
+
+<h2>2. Making the plan</h2>
+<figure><img src="/assets/how/plan-graph.png" alt="A plan as a graph: a log source, two query formats, two classifiers, a code block that combines the verdicts, and a report" width="1200" height="413"></figure>
+<p>To make an audit plan, and to make sure every detail is agreed, from the log source to the report output, we split the audit into blocks and show them as a compute graph. A Log Source block picks the logs, a Query block decides how much the model reads at once, an Audit block asks the model the question, a Code block can combine verdicts in a few lines of Python, and a Report block fixes what leaves the enclave. Each block can also be viewed as a Python function, so both parties can read exactly what it does with the logs. The auditor or the data owner can import their own plan, or export the plan to check it themselves.</p>
+<p>The graph and the text view are two views of one plan file, and that file is what gets hashed and signed. A plan cannot do more than it shows: Python steps run in a fresh process with no credentials, no file access, no network and a short list of allowed imports, and the size of the report is bounded.</p>
+
+<h2>3. Signing the plan</h2>
+<figure><img src="/assets/how/signing.png" alt="Each party's root key certifies a signing key pair; the signing keys sign the plan; the enclave holds the two root public keys and checks the certificates, the plan file and the signatures" width="1200" height="489"></figure>
+<p>Each party has one <strong>root key</strong>, and only its public half is built into the image, so it is covered by attestation. People sign with their own <strong>signing key</strong>, and the root key signs a <strong>certificate</strong> for each of them. A new signer therefore needs no rebuild of the image, which takes about three minutes and changes the attestation. The chain is:</p>
+<ol class="howto">
+  <li><span>Each signer's public key is certified by their party's root private key. The result is a certificate.</span></li>
+  <li><span>The signer signs the <strong>digest</strong> of the plan, a hash over the plan's files. Changing one character changes it. The result is the signature of the plan.</span></li>
+  <li><span>The UI server sends the plan to the enclave, with the signatures and the certificates.</span></li>
+  <li><span>The enclave recomputes the digest of the plan it received.</span></li>
+  <li><span>The enclave checks each certificate with the root public key that was built in. If it passes, the signer's public key can be trusted.</span></li>
+  <li><span>The enclave uses that trusted key to check that the signature matches the digest. If both parties' signatures pass, the plan runs.</span></li>
+</ol>
+<p>Every signed report names the plan's digest, so a report can be tied back to exactly the plan that was agreed.</p>
+
+<h2>4. Sending the plan and the logs</h2>
+<p>The logs are highly sensitive, so once they leave the logger they exist in plaintext only inside the enclave, and they stay encrypted on the way there. Here is how we encrypt the logs:</p>
+<figure><img src="/assets/how/encryption.png" alt="The enclave makes a key pair; the UI server asks the logger for the logs; the logger attests the enclave, fetches its public key, encrypts the logs and sends them" width="1200" height="832"></figure>
+<ol class="howto">
+  <li><span><strong>Generate a key pair.</strong> The key generation is part of the attested code. When the enclave starts, it makes a fresh key pair. The private key stays in the enclave's encrypted memory, which the host cannot read.</span></li>
+  <li><span><strong>Ask the logger for the logs.</strong> After the user presses Run, the UI server asks the logger for the logs the plan selects.</span></li>
+  <li><span><strong>Attest the enclave.</strong> Before encrypting anything, the logger attests the enclave and compares it with the GitHub release.</span></li>
+  <li><span><strong>Fetch the public key.</strong> After the enclave is attested, the logger fetches its public key over that attested connection.</span></li>
+  <li><span><strong>Encrypt and send the logs.</strong> The logger encrypts the content of each record with that key. The records travel through the UI server, which cannot read them, into the enclave together with the signed plan. Only the enclave can decrypt them.</span></li>
+</ol>
+<p>Only the content of each record is encrypted. Its metadata (session, agent, kind, time) stays readable, and the enclave checks it against the plan's scope before decrypting.</p>
+
+<h2>5. Running the audit and the report</h2>
+<figure><img src="/assets/how/run.png" alt="The plan runs inside the enclave while the auditor and the data owner watch from outside" width="1200" height="736"></figure>
+<p>After everything is attested, planned, signed, encrypted and finally placed inside the enclave, the enclave runs the plan using the attested model inference provided by Tinfoil. Once the LLM's verdict is complete, the enclave checks the result against the output format specified in the plan and signs the report. The signed report names the plan and the image it came from, so both parties can verify that it is the result of the audit they agreed on. This is the end of the whole confidential auditing process!</p>
+
+<h2>What it does not prove</h2>
+<ul class="parts">
+  <li><strong>Attestation</strong> proves which code is running, not that the code is correct. Both parties also still trust Tinfoil and the AMD hardware.</li>
+  <li><strong>An agreed plan</strong> is not necessarily a good plan. The parties can agree on a question that misses the behaviour they care about.</li>
+  <li><strong>A signing key</strong> cannot be revoked and does not expire, so a lost key stays valid until the party's root key is replaced. In the prototype, the UI server can also hold the lab's signing key.</li>
+  <li><strong>Encryption</strong> hides the content of the logs. It does not prove that the logs are complete, because the logger runs outside the enclave and is not attested.</li>
+  <li><strong>The signed report</strong> proves that the agreed plan ran on the logs the enclave received. It does not prove that the LLM judged correctly.</li>
+</ul>
+
+<h2>Giving feedback to us</h2>
+<p>This product is still at a very early stage, and feedback is very important to us! Press the Feedback button at the bottom right of any page. You have two options:</p>
+<ul class="parts">
+  <li><strong>Write feedback.</strong> You can write general feedback directly.</li>
+  <li><strong>Stick a note on this page.</strong> If you think any part of the interface could be clearer or needs to be fixed, stick a note on the place you think can be improved.</li>
+</ul>
+<p>Thank you for reading this, and we look forward to getting feedback from you!</p>
 </div>
 {% include "_hills.html" %}
 {% endblock %}

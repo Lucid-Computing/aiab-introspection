@@ -1,6 +1,7 @@
 """Every page renders with one agreement on disk and no deploy slot, box or GitHub."""
 
 import json
+import re
 import shutil
 from dataclasses import replace
 
@@ -559,3 +560,71 @@ def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_pat
     assert save < sign
     assert 'id="plan-save-note" role="status"' in page
     assert client.get("/assets/plan.js").status_code == 200
+
+
+def _run_state(status):
+    first = "running" if status == "running" else "done"
+    keys = ["verify", "attest", "export", "submit", "report", "offline"]
+    return {
+        "id": "run-1",
+        "status": status,
+        "agreement": "bio",
+        "by": {"user": "lab", "party": "lab"},
+        "started": "2026-12-02T13:00:00",
+        "outcome": {"title": "Running", "error": None, "help": "", "verified": False},
+        "result": {},
+        "steps": [
+            {"key": k, "title": k, "status": first if i == 0 else "waiting", "explain": ""}
+            for i, k in enumerate(keys)
+        ],
+    }
+
+
+def test_a_running_run_updates_in_place_instead_of_reloading(client, monkeypatch):
+    """A page that changes by itself says how often (a live meta) and live.js swaps only
+    what changed. No page reloads itself with a meta refresh, which flashed the page and
+    closed every open fold."""
+    monkeypatch.setattr(ui.runs, "load_run", lambda settings, run_id: _run_state("running"))
+    monkeypatch.setattr(ui.runs, "result_view", lambda settings, state: None)
+    monkeypatch.setattr(ui.runs, "run_counts", lambda settings, state: None)
+    page = client.get("/runs/run-1").text
+    assert '<meta name="live" content="3">' in page and "http-equiv" not in page
+    assert "/assets/live.js" in page and "this page updates itself" in page
+    monkeypatch.setattr(ui.runs, "load_run", lambda settings, run_id: _run_state("done"))
+    assert 'name="live"' not in client.get("/runs/run-1").text
+    templates = REPO_ROOT / "ui/server/templates"
+    assert not [p.name for p in templates.glob("*.html") if "http-equiv" in p.read_text()]
+    assert client.get("/assets/live.js").status_code == 200
+
+
+def test_how_it_works_follows_the_post_and_shows_its_drawings(client):
+    page = client.get("/how").text
+    headings = re.findall(r"<h2>(.*?)</h2>", page)
+    assert headings == [
+        "The problem",
+        "The idea",
+        "Three parts",
+        "Five steps",
+        "1. Attestation",
+        "2. Making the plan",
+        "3. Signing the plan",
+        "4. Sending the plan and the logs",
+        "5. Running the audit and the report",
+        "What it does not prove",
+        "Giving feedback to us",
+    ]
+    figures = re.findall(r'src="/assets/how/([a-z-]+\.png)"', page)
+    assert figures == [
+        "structure.png",
+        "workflow.png",
+        "attestation.png",
+        "plan-graph.png",
+        "signing.png",
+        "encryption.png",
+        "run.png",
+    ]
+    for name in figures:
+        assert client.get(f"/assets/how/{name}").status_code == 200
+    # The post's Python-block screenshot shows real session names; it stays out.
+    assert "plan-python" not in page
+    assert '<a class="nav-link active" href="/how">How it works</a>' in page
