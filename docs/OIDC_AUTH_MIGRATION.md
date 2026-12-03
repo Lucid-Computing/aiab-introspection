@@ -127,6 +127,14 @@ the Clerk dashboard once this change is merged.
   whether they are the lab (listed) or the auditor (everyone else). Anyone WorkOS signs
   in gets in. The UI's operator controls the split without touching WorkOS. A provider that puts groups in the ID token (Okta) can add a second
   gate with `OIDC_GROUP`; WorkOS cannot, its JWT templates only reach access tokens.
+- **The email lists close sign-in.** With `UI_LAB_EMAILS` or `UI_AUDITOR_EMAILS` set on a
+  service, the provider signs in the listed addresses, each as the party of its list, and
+  only when the ID token carries `email_verified: true`; `admins.json` is then not read.
+  With `UI_AUDITOR_EMAILS` unset, any other verified address gets in as the auditor; with
+  it set, even empty, any other address is refused. The lists are per service, so one image serves services with different people.
+  Not yet checked against a real WorkOS ID token: WorkOS's examples show the claim, and a
+  provider that leaves it out gets every sign-in refused with a message that says so. See
+  `ui/README.md`, "Login".
 - **The flow.** Authorization code with PKCE. `/login/start` makes a state, a nonce and a
   PKCE verifier, seals them in a ten-minute signed cookie, and sends the browser to the
   provider. `/login/callback` requires the state to match that cookie, exchanges the code

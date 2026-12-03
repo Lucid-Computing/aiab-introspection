@@ -379,6 +379,8 @@
   }
 
   function wire(box) {
+    if (box.dataset.wired) return;
+    box.dataset.wired = "1";
     var party = box.dataset.party, digest = box.dataset.digest, trusted = box.dataset.trusted || "";
     var states = box.querySelectorAll("[data-state]");
     var note = box.querySelector(".browser-key-note");
@@ -570,6 +572,8 @@
   }
 
   function wireQuickSign(link) {
+    if (link.dataset.wired) return;
+    link.dataset.wired = "1";
     var party = link.dataset.party, digest = link.dataset.digest, trusted = link.dataset.trusted || "";
     var certifyUrl = link.dataset.certify || "";
 
@@ -627,8 +631,11 @@
     });
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
+  function wireAll() {
     document.querySelectorAll(".browser-key[data-party]").forEach(wire);
     document.querySelectorAll("a.quick-sign[data-party]").forEach(wireQuickSign);
-  });
+  }
+  document.addEventListener("DOMContentLoaded", wireAll);
+  // live.js swapped parts of the page: Sign links that are new need wiring.
+  document.addEventListener("live:update", wireAll);
 })(globalThis);

@@ -63,7 +63,7 @@ MAX_FILE = 64 << 30  # the most of one file this reads: a long run's record is g
 MAX_REPLY = 64 << 20  # the most one answer may hold; the hub sends a file 4 MiB at a time
 MAX_WHOLE = 16 << 20  # the most of a document or file read whole: the report, the scores
 PROVIDER_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]{16,}")
-SEND_AS = re.compile(r"[^A-Za-z0-9_-]")  # the box takes a name of letters, digits, _ and - only
+SEND_AS = re.compile(r"[^A-Za-z0-9_-]")  # a plant run's sender: letters, digits, _ and - only
 
 
 class HubAway(ProxyError):

@@ -12,5 +12,5 @@
     "repo": "tinfoilsh/confidential-gpt-oss-safeguard-120b",
     "temperature": 0
   },
-  "runtime_digest": "sha256:8931213a697d9bcf3b190ec0946de86eb5ca9645d227040c5fb30552f13d5223"
+  "runtime_digest": "sha256:b1f1ac83bad05605fc9215ced6f6231ec045cbd75613518f8ecc25537ad07708"
 }
