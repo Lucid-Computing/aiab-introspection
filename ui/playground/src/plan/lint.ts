@@ -8,8 +8,9 @@ import { isReport, type Issue, type Plan, type RecordsReport } from "./types";
 import { upstream } from "./validate";
 
 /** Whole modules a Run Python step may import; the box refuses anything else. */
-/** The log sources a run can read: the ids of the agreement UI's sources (server/config.py). */
-export const RUN_SOURCES = ["prod", "dev", "slack", "github", "plant"];
+/** The log sources a run can read: the ids of the agreement UI's sources (server/config.py),
+ * "demo" being the demo site's invented sessions. */
+export const RUN_SOURCES = ["prod", "dev", "slack", "github", "plant", "demo"];
 
 export const PYTHON_MODULES = ["re", "math", "collections", "itertools", "statistics", "json"];
 const FORBIDDEN = /(?<![\w.])(eval|exec|compile|open|globals|locals|vars|getattr|setattr|delattr|breakpoint|input|__import__)\s*\(/;

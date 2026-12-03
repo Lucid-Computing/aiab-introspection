@@ -627,3 +627,12 @@ describe("blocks that left the rail: Filter, Code and the Records report", () =>
     expect(samplePlan("simple").nodes.some((n) => n.type === "final_report")).toBe(true);
   });
 });
+
+it("does not warn about a Log Source that reads the demo site's sessions", () => {
+  const plan = simple();
+  const logs = plan.nodes.find((n) => n.type === "input_logs")!;
+  (logs.config as { source: string }).source = "demo";
+  expect(lintPlan(plan).filter((i) => i.message.includes("pick a log source"))).toEqual([]);
+  (logs.config as { source: string }).source = "nowhere";
+  expect(lintPlan(plan).some((i) => i.message.includes("pick a log source"))).toBe(true);
+});
