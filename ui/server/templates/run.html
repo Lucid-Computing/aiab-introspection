@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% set active = "runs" %}
-{% block head %}{% if run.status == "running" %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block head %}{% if run.status == "running" %}<meta name="live" content="3">{% endif %}{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/runs" class="link">← Runs</a></p>
 <h1>Run <span class="mono" style="font-size: var(--text-xl)">{{ run.id }}</span></h1>
-<p class="run-meta">{% if run.plan and run.plan.digest %}<a class="link" href="/runs/{{ run.id }}/plan" title="{{ run.plan.digest }} · {{ 'signed by both parties' if run.plan.signed else 'signatures not verified' }}">{{ run.plan.agreement }} · <span class="mono">{{ run.plan.digest[7:15] }}</span></a>{% if not run.plan.signed %} (signatures not verified){% endif %} · {% else %}plan version not recorded · {% endif %}{{ run.by.user }} ({{ run.by.party }}) · {{ run.started[:16].replace("T", " ") }}{% if run.status == "running" %} · running, this page refreshes itself{% elif run.status == "interrupted" %} · interrupted, start a new one{% endif %}</p>
+<p class="run-meta">{% if run.plan and run.plan.digest %}<a class="link" href="/runs/{{ run.id }}/plan" title="{{ run.plan.digest }} · {{ 'signed by both parties' if run.plan.signed else 'signatures not verified' }}">{{ run.plan.agreement }} · <span class="mono">{{ run.plan.digest[7:15] }}</span></a>{% if not run.plan.signed %} (signatures not verified){% endif %} · {% else %}plan version not recorded · {% endif %}{{ run.by.user }} ({{ run.by.party }}) · {{ run.started[:16].replace("T", " ") }}{% if run.status == "running" %} · running, this page updates itself{% elif run.status == "interrupted" %} · interrupted, start a new one{% endif %}</p>
 
 {% if result is not defined %}{% set result = {"rows": [], "disclosed": none, "records": none, "seconds": none, "model": none, "image": none} %}{% endif %}
 {% if run.status != "running" %}

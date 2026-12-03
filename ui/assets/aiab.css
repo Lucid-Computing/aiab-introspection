@@ -775,3 +775,15 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4 { font-weight: 600; }
 /* On the ink banner of note mode, Cancel keeps its paper hover. */
 .fb-banner .btn--ghost:hover:not(:disabled) { background: var(--paper-1); border-color: var(--paper-1); color: var(--ink-1); }
 .selected-label { overflow-wrap: anywhere; }   /* long paths in a "Not ready" line wrap instead of widening the page */
+
+/* How it works: the blog post's sections and drawings in one column. The column is opaque
+   so the hills stay below the text instead of showing through it on a long page. */
+.home.how { background: var(--background); padding-bottom: var(--space-6); margin-bottom: 240px; }
+.how h2 { font-size: var(--text-xl); margin: var(--space-10) 0 var(--space-3); }
+.how p { margin-bottom: var(--space-3); }
+.how .terms { font-size: var(--text-sm); color: var(--ink-3); }
+.how figure { margin: var(--space-4) 0 var(--space-5); }
+.how figure img { display: block; width: 100%; height: auto; border: var(--border-hairline); border-radius: 4px; background: #fff; }
+.how .parts { list-style: none; padding: 0; margin: 0 0 var(--space-4); border-top: var(--border-strong); }
+.how .parts li { padding: var(--space-3) 0; border-bottom: var(--border-hairline); color: var(--ink-1); }
+.home.how .howto { margin-bottom: var(--space-4); }
