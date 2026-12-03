@@ -132,8 +132,8 @@ const LABEL: Record<NodeType, string> = {
   classifier: "Classifier",
   run_python: "Run Python",
   run_llm: "Run LLM",
-  final_report: "Report (old)",
-  records_report: "Report",
+  final_report: "Report",
+  records_report: "Records report",
 };
 
 /** Add a block of this kind, titled like the others ("Classifier", then "Classifier 2"). */

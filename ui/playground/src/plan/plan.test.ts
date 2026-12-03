@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
+import { addNode, cannotAdd, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
 import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
@@ -483,7 +483,7 @@ describe("new blocks", () => {
   });
 });
 
-describe("Query format block (a Run Python node the builder writes)", () => {
+describe("Query block (a Run Python node the builder writes)", () => {
   const code = (c: string) => ({ ...addNode(simple(), "run_python").plan.nodes.at(-1)!, config: { code: c, output: QUERY_OUTPUT } }) as Plan["nodes"][number];
 
   it("round trips its two settings through the marker line", () => {
@@ -516,7 +516,7 @@ describe("Query format block (a Run Python node the builder writes)", () => {
     const b = addQuery(a.plan);
     expect([a.id, b.id]).toEqual(["query", "query_2"]);
     const n = b.plan.nodes.find((x) => x.id === b.id)!;
-    expect(n).toMatchObject({ type: "run_python", title: "Query format 2", config: { output: QUERY_OUTPUT } });
+    expect(n).toMatchObject({ type: "run_python", title: "Query 2", config: { output: QUERY_OUTPUT } });
     expect(parseQuery(n)).toEqual({ per: "session", window: 8 });
     expect(queryLine(parseQuery(n)!)).toBe("per session · 8 records per question");
     expect(queryLine({ per: "record", window: 8 })).toBe("per record");
