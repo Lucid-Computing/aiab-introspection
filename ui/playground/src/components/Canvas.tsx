@@ -165,7 +165,7 @@ export default function Canvas({ state, dispatch, issues, bad }: Props) {
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={24} size={1} color="rgba(7,8,12,0.15)" />
+        <Background gap={24} size={1} color="rgba(30,31,34,0.10)" />
         <Controls showInteractive={false}>
           <ControlButton title="Auto-layout" onClick={() => dispatch({ type: "relayout", layout: autoLayout(plan) })}>
             ⇶

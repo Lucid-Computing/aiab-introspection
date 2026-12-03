@@ -76,7 +76,7 @@ The UI calls the static part's own functions, so it cannot disagree with the box
 | [`assets/sign.js`](assets/sign.js) | Browser signing: makes, backs up, imports and stores the party's key in the browser and signs the digest there; the signed bytes are the protocol's, checked against the Python verifier by `tests/test_browser_signing.py` under Node. |
 | [`assets/sign_digest.py`](assets/sign_digest.py) | Standalone: sign a digest with a private key, or recompute a digest from `plan.zip`. |
 | [`tools/proxy_to_records.py`](tools/proxy_to_records.py) | Convert a test-proxy log segment into box records (plan transcripts). |
-| [`assets/`](assets/) | `swiss.css`, vendored from the earlier lucidcomputing.ai, is the structure; `aiab.css` sets the theme from Lucid's design kit (paper ground, cobalt, Geist) and adds the few things this UI needs. `brand/` holds the Lucid lockup and favicons and `fonts/` Geist and Geist Mono (SIL Open Font License, `fonts/OFL.txt`), all copied unedited from lucidcomputing.ai. |
+| [`assets/`](assets/) | `swiss.css` vendored from lucidcomputing.ai; `aiab.css` adds the few things this UI needs. |
 
 ## The plan builder
 

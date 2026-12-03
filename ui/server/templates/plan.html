@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block head %}<style>
-.builder { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: var(--border-strong); background: var(--paper-1); }
+.builder { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 1px solid var(--line, #d9d9d9); background: #fff; }
 .nodes-table td, .nodes-table th { vertical-align: top; }
 </style>{% if not snapshot %}<script src="/assets/sign.js" defer></script>{% endif %}{% if edit %}<script src="/assets/plan.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
