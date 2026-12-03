@@ -70,6 +70,7 @@
 <p class="logs-status">{{ source.label }} · {% if hub %}{{ hub.runs }} run{{ "s" if hub.runs != 1 }} on the hub{% if hub.unread %}, {{ hub.unread | length }} more the hub could not read{% endif %}{% else %}{{ total_requests }} {% if source.kind == "github" %}posts{% elif chat %}messages{% elif source.kind == "plant" %}records{% else %}requests{% endif %} on disk{% endif %}{% if mine %}{% if chat %}, the threads you wrote in{% else %}, sent as {{ mine | join(", ") }}{% endif %}{% endif %} ·
     {% if (chat or source.kind == "plant") and not hub %}{% if source.configured %}a static copy, read from {{ source.path(settings) }}{% else %}no export configured (<span class="mono">{{ source.key_env }}</span>){% endif %}
     {% elif not source.configured %}no proxy key configured (<span class="mono">{{ source.key_env }}</span>), nothing is fetched
+    {% elif source.kind == "demo" %}invented sessions for the demo, a static copy read from {{ source.path(settings) }}
     {% elif fetch.running %}fetching now
     {% elif fetch.error %}last fetch failed: {{ fetch.error }}
     {% elif fetch.ago is not none %}fetched {% if fetch.ago < 5 %}just now{% else %}{{ fetch.ago }} s ago{% endif %}, again every {{ fetch.every }} s in the background

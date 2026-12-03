@@ -628,3 +628,31 @@ def test_how_it_works_follows_the_post_and_shows_its_drawings(client):
     # The post's Python-block screenshot shows real session names; it stays out.
     assert "plan-python" not in page
     assert '<a class="nav-link active" href="/how">How it works</a>' in page
+
+
+def test_demo_agent_logs_are_shared_and_shown_by_metadata_only(client, monkeypatch):
+    """The demo's invented sessions: every account sees them, the Logs page lists them by
+    id and title, and what they say stays off the page (it is for the box)."""
+    import server.app as ui
+    from server.config import DEFAULT_LOG_SOURCES, DEMO_LOGS_DIR, log_sources_from_env
+
+    offered = log_sources_from_env({}, DEFAULT_LOG_SOURCES)
+    monkeypatch.setattr(ui, "settings", replace(ui.settings, log_sources=offered))
+    auditor = {"username": "someone", "party": "auditor", "display_name": "Someone"}
+    monkeypatch.setattr(ui, "user_of", lambda request: auditor)
+    listing = client.get("/logs/sessions.json?logs=demo").json()
+    assert listing["source"] == "demo" and len(listing["sessions"]) == 12
+    assert all(s["records"] and s["bytes"] for s in listing["sessions"])
+    page = client.get("/logs?logs=demo").text
+    assert "demo-006 · " in page and "demo-012 · " in page
+    assert "invented sessions for the demo" in page and "sent as" not in page
+    assert 'class="srcsel-item on"' in page and "Prod Agent Logs" not in page
+    said = [
+        r["content"]
+        for s in json.loads((DEMO_LOGS_DIR / "sessions.json").read_text())["sessions"]
+        for r in s["records"]
+    ]
+    session_page = client.get("/logs?logs=demo&session=demo-006").text
+    assert "session demo-006" in session_page and "Requests in this session" in session_page
+    assert not [c for c in said if c in page or c in session_page]
+    assert client.get("/logs/raw/demo-006:1?logs=demo").status_code == 404

@@ -668,9 +668,9 @@ def _sees(user: dict[str, str], source: LogSource, session: Any) -> bool:
     """Whether this user may see a session. The lab sees every session. An auditor sees
     an agent log's sessions only when they were sent as them, a Slack thread only when they
     wrote in it (the login's email, as WorkOS gives it, or a name AIAB_LOG_OWNERS maps),
-    and a GitHub thread only when a mapped login posted in it. The plant's export is
-    shared: its senders are agents, not people."""
-    if user["party"] == "lab" or source.kind == "plant":
+    and a GitHub thread only when a mapped login posted in it. The plant's export and the
+    demo's invented sessions are shared: their senders are agents, not people."""
+    if user["party"] == "lab" or source.kind in ("plant", "demo"):
         return True
     names = _senders(user)
     if source.kind == "slack":
@@ -784,7 +784,8 @@ async def logs_page(request: Request) -> Response:
     records = proxylogs.load_index(settings, source)
     all_sessions = visible_sessions(user, source, proxylogs.sessions(records))
     # An auditor's page says whose sessions it holds, and counts only those.
-    mine = sorted(_senders(user)) if user["party"] != "lab" and source.kind != "plant" else []
+    shared = source.kind in ("plant", "demo")
+    mine = sorted(_senders(user)) if user["party"] != "lab" and not shared else []
     whos = sorted({s.who for s in all_sessions})
     show_empty = request.query_params.get("empty") == "1"
     matched = [s for s in all_sessions if not who or s.who == who]

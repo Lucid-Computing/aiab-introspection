@@ -19,7 +19,10 @@ TEST_PROXY_URL = (
 PROD_PROXY_URL = "https://llm-proxy.lucidcompute.com"
 DEFAULT_LOG_SOURCE = "dev"
 # AIAB_LOG_SOURCES: the sources the pages offer, a comma list of ids; the rest stay unread.
-DEFAULT_LOG_SOURCES = "prod,plant"
+# This branch is the demo site: it offers its synthetic sessions and fetches nothing.
+DEFAULT_LOG_SOURCES = "demo"
+# The synthetic sessions the demo reads, committed with the UI (ui/data/demo-logs).
+DEMO_LOGS_DIR = UI_ROOT / "data" / "demo-logs"
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,8 @@ class LogSource:
     kind: str = "proxy"  # "proxy": the logging proxy's JSON lines; "slack", "github": an export;
     # "logger": the proxy's log server (metadata here, sealed records for a run; ``url`` and
     # ``key`` are then the log server's);
-    # "plant": the RSI plant's exports (server.plantlogs), a folder or fetched from the hub
+    # "plant": the RSI plant's exports (server.plantlogs), a folder or fetched from the hub;
+    # "demo": the invented sessions committed with the UI (server.demologs)
     root: Path | None = None  # a folder kept elsewhere (the Slack export, a static copy)
 
     def path(self, settings: Settings) -> Path:
@@ -343,7 +347,9 @@ def log_sources_from_env(
     and AIAB_GITHUB_EXPORT_KEY (server.githubexport). Plant Logs, the RSI plant's runs, is
     fetched from the hub at AIAB_PLANT_HUB_URL with the reader's token AIAB_PLANT_HUB_KEY
     into AIAB_LOGS_DIR/plant (server.planthub); without both, it is an export read in place
-    from the folder AIAB_PLANT_EXPORT names (server.plantlogs). Never from git.
+    from the folder AIAB_PLANT_EXPORT names (server.plantlogs). Never from git. Demo Agent
+    Logs is the invented sessions committed under ui/data/demo-logs (server.demologs): a
+    static copy read in place, with no key and nothing fetched.
 
     A proxy is read through its log server instead when both of that source's log server
     settings are set: AIAB_LOG_SERVER_URL and AIAB_LOG_SERVER_KEY for production's,
@@ -411,6 +417,17 @@ def log_sources_from_env(
             folder="plant",
             kind="plant",
             root=None if from_hub else (Path(plant).resolve() if plant else None),
+        ),
+        LogSource(  # invented sessions committed with the UI, read in place, never fetched
+            id="demo",
+            label="Demo Agent Logs",
+            url="",
+            header="",
+            key=None,
+            key_env="",
+            folder="demo",
+            kind="demo",
+            root=DEMO_LOGS_DIR,
         ),
     )
     if offered is None:

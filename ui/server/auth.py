@@ -42,7 +42,7 @@ from urllib.parse import urlencode
 import httpx
 import jwt
 
-MIN_PASSWORD = 4  # the demo site's accounts (lab, auditor); real people sign in through the provider
+MIN_PASSWORD = 4  # the demo site's accounts; real people sign in through the provider
 PBKDF2_ITERATIONS = 600_000
 PARTIES = ("lab", "auditor")
 SESSION_TTL_SECONDS = 12 * 3600

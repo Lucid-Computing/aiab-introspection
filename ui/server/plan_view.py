@@ -53,8 +53,8 @@ NODE_LABELS = {
     "classifier": "Classifier",
     "run_python": "Run Python",
     "run_llm": "Run LLM",
-    "final_report": "Report (old)",
-    "records_report": "Report",
+    "final_report": "Report",
+    "records_report": "Records report",
 }
 RECORD_FIELD_NAMES = {
     "id": "record id",
@@ -925,8 +925,9 @@ def new_agreement(
     no history).
 
     The description is optional. From the template, a description given becomes the plan's
-    description and the Filter's yes/no question; without one the baseline plan is kept
-    as it is. A copy keeps the plan as it was, with the new name. Returns (errors, id).
+    description and the Classifier's instructions (the Filter's question, in a plan that
+    has one); without one the baseline plan is kept as it is. A copy keeps the plan as it
+    was, with the new name. Returns (errors, id).
     """
     errors: list[str] = []
     plan_id = form.get("plan_id", "").strip()
@@ -959,6 +960,8 @@ def new_agreement(
     plan["title"] = problem.splitlines()[0][:120] if problem else plan_id
     if origin is None and problem:
         for node in plan["nodes"]:
+            if node["type"] == "classifier":
+                node["config"]["instructions"] = problem
             if node["type"] == "filter_logs" and node["config"].get("mode") == "llm":
                 node["config"]["llm"]["question"] = problem
     path.write_bytes(canonical(plan) + b"\n")

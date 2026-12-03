@@ -62,7 +62,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from server import githublogs, plantlogs, slacklogs
+from server import demologs, githublogs, plantlogs, slacklogs
 from server.config import LogSource, Settings
 from server.githublogs import GitHubPost
 from server.plantlogs import PlantPart, PlantRecord
@@ -394,6 +394,7 @@ class Request:
     # A call read through a log server: how much text a run sends for it. Its ``parts``
     # then hold the kinds only, with no text.
     content_bytes: int | None = None
+    label: str = ""  # what the session is titled by instead of who sent it (the demo's)
 
     @property
     def when(self) -> str:
@@ -440,7 +441,8 @@ class Session:
         or GitHub session is titled the same way."""
         n = len(self.records)
         if isinstance(self.records[0], Request):
-            return f"{self.who} · {self.started_short} · {n} call{'s' if n != 1 else ''}"
+            head = self.records[0].label or self.who
+            return f"{head} · {self.started_short} · {n} call{'s' if n != 1 else ''}"
         if isinstance(self.records[0], PlantPart):  # on the hub: its size, not its records
             part = self.records[0]
             return f"{part.label} · {self.started_short} · {part.size_text}"
@@ -473,6 +475,8 @@ def _paths(settings: Settings, source: LogSource) -> list[Path]:
         return []
     if source.kind == "plant":
         return plantlogs.record_files(out)
+    if source.kind == "demo":
+        return demologs.record_files(out)
     if source.chat:
         return sorted(p for p in out.glob("*.jsonl") if p.is_file())
     return [p for p in sorted(out.glob("*.jsonl.zst")) + [out / "live.jsonl"] if p.is_file()]
@@ -534,6 +538,10 @@ def load_index(settings: Settings, source: LogSource) -> list[Record]:
             posts = githublogs.load_index(paths)
             index.update(stamp=stamp, requests=posts, by_line={})
             return posts
+        if source.kind == "demo":  # the invented sessions, as calls, light already
+            calls = demologs.load_index(paths)
+            index.update(stamp=stamp, requests=calls, by_line={})
+            return calls
         known, by_line = index["by_line"], {}
         seen: dict[str, Request] = {}
         for path in paths:

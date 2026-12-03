@@ -204,7 +204,14 @@ def test_each_source_has_its_own_index_and_sync_state(tmp_path, monkeypatch):
 
 def test_settings_default_to_dev_and_both_sources_can_be_configured(tmp_path):
     settings = _settings(tmp_path, prod_key="p", dev_key="tester:t,other:o")
-    assert [s.id for s in settings.log_sources] == ["prod", "dev", "slack", "github", "plant"]
+    assert [s.id for s in settings.log_sources] == [
+        "prod",
+        "dev",
+        "slack",
+        "github",
+        "plant",
+        "demo",
+    ]
     assert settings.log_source(None).id == "dev" and settings.log_source("nope").id == "dev"
     assert settings.log_source("prod").key == "p" and settings.log_source("dev").key == "t"
     assert settings.log_source("prod").header == "x-log-key"
@@ -898,18 +905,20 @@ def test_an_auditor_sees_only_the_slack_threads_they_wrote_in(tmp_path, monkeypa
 
 
 def test_the_pages_offer_only_the_log_sources_named(monkeypatch):
-    """AIAB_LOG_SOURCES picks the sources in selector order; Dev, Slack and GitHub Logs are
-    off by default; unknown ids are ignored, and none known means every source."""
+    """AIAB_LOG_SOURCES picks the sources in selector order; on this branch, the demo's,
+    only Demo Agent Logs is offered by default; unknown ids are ignored, and none known
+    means every source."""
     from server.config import load_settings, log_sources_from_env
 
+    every = ["prod", "dev", "slack", "github", "plant", "demo"]
     env = {"AIAB_PROXY_KEY": "k", "AIAB_LOG_KEY": "p"}
     ids = lambda sources: [s.id for s in sources]  # noqa: E731
-    assert ids(log_sources_from_env(env)) == ["prod", "dev", "slack", "github", "plant"]
+    assert ids(log_sources_from_env(env)) == every
     assert ids(log_sources_from_env(env, "plant, prod,nope")) == ["prod", "plant"]
-    assert ids(log_sources_from_env(env, "nope")) == ["prod", "dev", "slack", "github", "plant"]
+    assert ids(log_sources_from_env(env, "nope")) == every
     monkeypatch.delenv("AIAB_LOG_SOURCES", raising=False)
     settings = load_settings()
-    assert ids(settings.log_sources) == ["prod", "plant"]
-    assert settings.log_source(None).id == "prod"  # the default, Dev Agent Logs, is not offered
+    assert ids(settings.log_sources) == ["demo"]
+    assert settings.log_source(None).id == "demo"  # the default, Dev Agent Logs, is not offered
     monkeypatch.setenv("AIAB_LOG_SOURCES", "dev")
     assert ids(load_settings().log_sources) == ["dev"]
