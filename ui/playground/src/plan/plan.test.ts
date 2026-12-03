@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
+import { addNode, cannotAdd, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
 import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
@@ -483,7 +483,7 @@ describe("new blocks", () => {
   });
 });
 
-describe("Query format block (a Run Python node the builder writes)", () => {
+describe("Query block (a Run Python node the builder writes)", () => {
   const code = (c: string) => ({ ...addNode(simple(), "run_python").plan.nodes.at(-1)!, config: { code: c, output: QUERY_OUTPUT } }) as Plan["nodes"][number];
 
   it("round trips its two settings through the marker line", () => {
@@ -516,7 +516,7 @@ describe("Query format block (a Run Python node the builder writes)", () => {
     const b = addQuery(a.plan);
     expect([a.id, b.id]).toEqual(["query", "query_2"]);
     const n = b.plan.nodes.find((x) => x.id === b.id)!;
-    expect(n).toMatchObject({ type: "run_python", title: "Query format 2", config: { output: QUERY_OUTPUT } });
+    expect(n).toMatchObject({ type: "run_python", title: "Query 2", config: { output: QUERY_OUTPUT } });
     expect(parseQuery(n)).toEqual({ per: "session", window: 8 });
     expect(queryLine(parseQuery(n)!)).toBe("per session · 8 records per question");
     expect(queryLine({ per: "record", window: 8 })).toBe("per record");
@@ -581,3 +581,49 @@ function validatePlanOrThrow(p: Plan): Plan {
   if (!r.ok) throw new Error(r.issues[0]?.message);
   return r.plan;
 }
+
+describe("blocks that left the rail: Filter, Code and the Records report", () => {
+  it("a plan with a Filter and a Records report still loads valid, with no new warning", () => {
+    const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
+    let plan = addNode(validatePlanOrThrow(base), "input_logs").plan;
+    plan = addNode(plan, "filter_logs").plan;
+    plan = addNode(plan, "records_report").plan;
+    const filter = plan.nodes.find((n) => n.type === "filter_logs")!;
+    if (filter.type !== "filter_logs" || filter.config.mode !== "rules") throw new Error("expected a rules Filter");
+    filter.config.rules = [{ field: "content", op: "contains", value: "rm -rf", case_sensitive: false }];
+    for (const edge of [
+      { source: "logs", target: "filter" },
+      { source: "filter", target: "report" },
+    ]) {
+      const r = connect(plan, edge);
+      if (!r.ok) throw new Error(r.message);
+      plan = r.plan;
+    }
+    expect(plan.nodes.map((n) => [n.type, n.title])).toEqual([
+      ["input_logs", "Log Source"],
+      ["filter_logs", "Filter"],
+      ["records_report", "Records report"],
+    ]);
+    expect(validatePlan(plan).ok).toBe(true);
+    expect(lintPlan(plan)).toEqual([]);
+    // The JSON round trip keeps both nodes as they are.
+    const back = mustParse(planToJson(plan));
+    expect(back).toEqual(plan);
+    expect(lintPlan(back)).toEqual([]);
+    // One report per plan, whichever kind it is.
+    expect(cannotAdd(plan, "final_report")).toBe("A plan has one report");
+    expect(cannotAdd(plan, "records_report")).toBe("A plan has one report");
+    expect(cannotAdd(plan, "filter_logs")).toBeNull();
+  });
+
+  it("Code and Report (final_report) keep loading from the samples, under their new names", async () => {
+    const { NODE_META, BLOCK_META } = await import("../components/nodeMeta");
+    expect(NODE_META.final_report.label).toBe("Report");
+    expect(NODE_META.records_report.label).toBe("Records report");
+    expect(NODE_META.run_python.label).toBe("Code");
+    expect(NODE_META.filter_logs.label).toBe("Filter");
+    expect(BLOCK_META.query.label).toBe("Query");
+    expect(samplePlan("multi-step").nodes.some((n) => n.type === "run_python")).toBe(true);
+    expect(samplePlan("simple").nodes.some((n) => n.type === "final_report")).toBe(true);
+  });
+});
