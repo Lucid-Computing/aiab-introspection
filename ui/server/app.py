@@ -1472,6 +1472,8 @@ async def plan_document(request: Request, aid: str) -> Response:
             "issue": view.issue,
             # The log sources this server offers, for the Input filter's choice.
             "sources": [{"id": s.id, "label": s.label} for s in settings.log_sources],
+            # The one model the box runs (its trust file pins it): the builder offers no other.
+            "model": (pv.load_trust(settings).get("model") or {}).get("id"),
         }
     )
 

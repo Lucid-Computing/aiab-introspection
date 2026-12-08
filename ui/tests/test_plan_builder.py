@@ -98,6 +98,9 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
     doc = client.get(url).json()
     assert doc["plan"]["plan_id"] == "builder-test" and doc["issue"] is None
     assert doc["sources"] and all(s["id"] and s["label"] for s in doc["sources"])
+    # The one model the box runs, as its trust file pins it: the builder offers no other.
+    assert doc["model"] == pv.load_trust(draft)["model"]["id"]
+    assert node(doc["plan"], "classifier")["config"]["model"]["id"] == doc["model"]
     assert doc["editable"] is False  # nobody pressed Edit yet
     plan = doc["plan"]
     node(plan, "classifier")["config"]["threshold"] = 0.8

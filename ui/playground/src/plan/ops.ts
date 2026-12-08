@@ -9,7 +9,16 @@ import { NEW_INPUT } from "./graph";
 
 export type OpResult = { ok: true; plan: Plan; note?: string } | { ok: false; message: string };
 
+/**
+ * The box runs one model: the one pinned in its trust file, and it refuses a plan that names
+ * another. New model blocks name it. The id here is the standalone playground's; in agreement
+ * mode the server says which model its trust file pins (setPinnedModel, from agreement.ts).
+ */
 export const DEFAULT_MODEL = { id: "gpt-oss-safeguard-120b", temperature: 0, max_output_tokens: 512 };
+export const pinnedModel = (): string => DEFAULT_MODEL.id;
+export function setPinnedModel(id: unknown): void {
+  if (typeof id === "string" && id) DEFAULT_MODEL.id = id;
+}
 
 export function newNode(type: NodeType, id: string): PlanNode {
   switch (type) {

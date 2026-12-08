@@ -2,6 +2,7 @@
 import { python } from "@codemirror/lang-python";
 import CodeMirror from "@uiw/react-codemirror";
 import { Children, Fragment, isValidElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { pinnedModel } from "../plan/ops";
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -284,6 +285,32 @@ export function Select({
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * The model a block asks. The box runs one model, the one its trust file pins, and refuses
+ * a plan that names another, so there is nothing to choose: the field names it. A plan that
+ * already names another model still shows it, marked, with the pinned one to change to.
+ */
+export function ModelField({ id, onChange }: { id: string; onChange: (id: string) => void }) {
+  const pinned = pinnedModel();
+  const other = id !== pinned;
+  return (
+    <div className="f">
+      <span className="f-label">Model</span>
+      {other ? (
+        <Select label="Model" value={id} onChange={(e) => onChange(e.target.value)}>
+          <option value={id}>{id} (will be refused by the box)</option>
+          <option value={pinned}>{pinned}</option>
+        </Select>
+      ) : (
+        <span className="mono">{pinned}</span>
+      )}
+      <span className={`f-hint${other ? " danger" : ""}`}>
+        {other ? `The box runs one pinned model, ${pinned}, and refuses a plan that names another.` : "The box runs one pinned model."}
+      </span>
     </div>
   );
 }

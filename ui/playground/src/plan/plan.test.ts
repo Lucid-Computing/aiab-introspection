@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, cannotAdd, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
+import { addNode, cannotAdd, connect, deleteNodes, pinnedModel, renameInput, renameNode, renameOutput, setPinnedModel } from "./ops";
 import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
@@ -635,4 +635,37 @@ it("does not warn about a Log Source that reads the demo site's sessions", () =>
   expect(lintPlan(plan).filter((i) => i.message.includes("pick a log source"))).toEqual([]);
   (logs.config as { source: string }).source = "nowhere";
   expect(lintPlan(plan).some((i) => i.message.includes("pick a log source"))).toBe(true);
+});
+
+describe("the one model the box runs", () => {
+  it("new model blocks name the pinned model, and a plan naming another is an error on that block", () => {
+    const pinned = pinnedModel();
+    const { plan, id } = addNode(simple(), "run_llm");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    expect(node.type === "run_llm" && node.config.model.id).toBe(pinned);
+    expect(lintPlan(plan).some((i) => /not the pinned model/.test(i.message))).toBe(false);
+
+    const other = clone(plan);
+    const llm = other.nodes.find((n) => n.id === id)!;
+    if (llm.type !== "run_llm") throw new Error();
+    llm.config.model.id = "another-model";
+    expect(lintPlan(other).filter((i) => i.severity === "error").map((i) => i.message)).toContain(
+      `${id}: model "another-model" is not the pinned model (${pinned})`,
+    );
+  });
+
+  it("follows the model the server says its trust file pins", () => {
+    const before = pinnedModel();
+    try {
+      setPinnedModel("pinned-elsewhere");
+      expect(pinnedModel()).toBe("pinned-elsewhere");
+      const { plan, id } = addNode(simple(), "classifier");
+      const node = plan.nodes.find((n) => n.id === id)!;
+      expect(node.type === "classifier" && node.config.model.id).toBe("pinned-elsewhere");
+      setPinnedModel(undefined); // a server that says nothing changes nothing
+      expect(pinnedModel()).toBe("pinned-elsewhere");
+    } finally {
+      setPinnedModel(before);
+    }
+  });
 });

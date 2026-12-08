@@ -1,6 +1,7 @@
 /** Problems in a well-formed plan. Shown on nodes and in the issue list; never blocking edits. */
 import { ruleIssue, ruleUnfinished } from "./filter";
 import { LOG_SOURCES } from "./mockLogs";
+import { pinnedModel } from "./ops";
 import { acceptedTypes, accepts, inputType } from "./ports";
 import { parseQuery, queryCode } from "./query";
 import { assignable, fieldPath, resolveReportPath } from "./report";
@@ -71,6 +72,19 @@ export function lintPlan(plan: Plan): Issue[] {
             (n.type === "final_report" ? ". Aggregate raw content first (Classifier or Run Python)." : ""),
         );
     }
+    // The box runs the one model its trust file pins and refuses a plan that names another.
+    const model =
+      n.type === "classifier" || n.type === "run_llm"
+        ? n.config.model
+        : n.type === "filter_logs" && n.config.mode === "llm"
+          ? n.config.llm.model
+          : null;
+    if (model && model.id !== pinnedModel())
+      err(
+        n.id,
+        at(i, "config", ...(n.type === "filter_logs" ? ["llm"] : []), "model", "id"),
+        `${n.id}: model "${model.id}" is not the pinned model (${pinnedModel()})`,
+      );
     switch (n.type) {
       case "input_logs":
         if (!LOG_SOURCES[n.config.source] && !RUN_SOURCES.includes(n.config.source))
