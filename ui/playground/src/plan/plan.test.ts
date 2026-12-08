@@ -8,7 +8,9 @@ import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } fro
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
 import deployedPlan from "../../../../plan/plan.json";
 import { classificationShape, describeNode, describeOutput, reportShape } from "./shape";
-import type { Plan } from "./types";
+import { aggregateMeaning, pathMeaning, released } from "./released";
+import releasedCases from "./fixtures/released.json";
+import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
 import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
 
@@ -635,6 +637,28 @@ it("does not warn about a Log Source that reads the demo site's sessions", () =>
   expect(lintPlan(plan).filter((i) => i.message.includes("pick a log source"))).toEqual([]);
   (logs.config as { source: string }).source = "nowhere";
   expect(lintPlan(plan).some((i) => i.message.includes("pick a log source"))).toBe(true);
+});
+
+describe("what leaves the box", () => {
+  // The same cases, with the same expected text, are checked against the agreement UI's
+  // copy of these rules (ui/tests/test_released.py).
+  it.each(releasedCases.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    expect(released(PlanSchema.parse(c.plan))).toEqual(c.expect);
+  });
+
+  it("a plan without a report releases nothing", () => {
+    expect(released(deleteNodes(simple(), ["report"]))).toBeNull();
+  });
+
+  it("a field's source is offered in plain words, and the plan keeps the path", () => {
+    const classifier = samplePlan("simple").nodes.find((n) => n.type === "classifier")!;
+    expect(pathMeaning(classifier, "any.physics_research")).toBe("true if any item got the label physics_research");
+    expect(pathMeaning(classifier, "count")).toBe("number of items judged");
+    expect(pathMeaning(classifier, "proportion.other")).toBe("share of items labelled other, 0 to 1");
+    expect(pathMeaning(classifier, "max_score")).toBe("highest score of any item, 0 to 1");
+    expect(aggregateMeaning("count.a.b")).toBeNull();
+    expect(aggregateMeaning("evidence")).toBeNull();
+  });
 });
 
 describe("the one model the box runs", () => {

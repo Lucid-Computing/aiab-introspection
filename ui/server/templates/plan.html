@@ -42,6 +42,9 @@
 {% endif %}
 
 
+{# While editing, the builder shows this itself (the Report block), following unsaved changes. #}
+{% if not edit %}{% with leaves = view.leaves, unfolded = snapshot %}{% include "_released.html" %}{% endwith %}{% endif %}
+
 {# The "Build your plan with AI" chat (plan_chat.html) is hidden for now; the builder is the editor. #}
 
 {% if not snapshot %}<iframe class="builder" id="builder" title="Plan builder" src="/audit-plan-playground/?agreement={{ aid }}{% if not edit %}&amp;readonly=1{% endif %}"></iframe>{% endif %}

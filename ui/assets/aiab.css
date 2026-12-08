@@ -636,6 +636,11 @@ details.root-replace .sign-root { padding-top: var(--space-2); }
 .result-records pre.cmd { margin: var(--space-1) 0 0; }
 .result-record-cut { margin: var(--space-1) 0 0; font-size: var(--text-xs); }
 /* Plan and Sign pages: the plan releases records */
+/* What leaves the box (plan, Sign): a wide table scrolls inside its fold, a long example too. */
+details.released { margin: 0 0 var(--space-4); }
+.released .table { font-size: var(--text-sm); }
+.released-scroll { overflow-x: auto; }
+.released-json { max-height: 320px; overflow: auto; white-space: pre; word-break: normal; }
 .plan-discloses { margin: 0 0 var(--space-3); font-size: var(--text-sm); font-weight: 600; color: var(--ink-1); }
 
 /* New agreement: the description is optional, behind one line */
