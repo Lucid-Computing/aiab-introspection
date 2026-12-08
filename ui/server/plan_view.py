@@ -31,6 +31,7 @@ from aiab.baked.bundle import (
 from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
+from server import released
 from server.config import Settings
 
 PARTIES: tuple[str, ...] = ("lab", "auditor")
@@ -106,6 +107,11 @@ class PlanView:
     @property
     def discloses(self) -> str | None:
         return discloses_records(self.plan)
+
+    @property
+    def leaves(self) -> dict | None:
+        """What leaves the box, for the plan and Sign pages (server/released.py)."""
+        return released.for_page(self.plan)
 
 
 def discloses_records(plan: Any) -> str | None:

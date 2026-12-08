@@ -8,7 +8,9 @@ import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } fro
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
 import deployedPlan from "../../../../plan/plan.json";
 import { classificationShape, describeNode, describeOutput, reportShape } from "./shape";
-import type { Plan } from "./types";
+import { aggregateMeaning, pathMeaning, released } from "./released";
+import releasedCases from "./fixtures/released.json";
+import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
 import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
 
@@ -676,5 +678,69 @@ describe("blocks that left the rail: Filter, Code and the Records report", () =>
     expect(BLOCK_META.query.label).toBe("Query");
     expect(samplePlan("multi-step").nodes.some((n) => n.type === "run_python")).toBe(true);
     expect(samplePlan("simple").nodes.some((n) => n.type === "final_report")).toBe(true);
+  });
+});
+
+it("does not warn about a Log Source that reads the demo site's sessions", () => {
+  const plan = simple();
+  const logs = plan.nodes.find((n) => n.type === "input_logs")!;
+  (logs.config as { source: string }).source = "demo";
+  expect(lintPlan(plan).filter((i) => i.message.includes("pick a log source"))).toEqual([]);
+  (logs.config as { source: string }).source = "nowhere";
+  expect(lintPlan(plan).some((i) => i.message.includes("pick a log source"))).toBe(true);
+});
+
+describe("what leaves the box", () => {
+  // The same cases, with the same expected text, are checked against the agreement UI's
+  // copy of these rules (ui/tests/test_released.py).
+  it.each(releasedCases.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    expect(released(PlanSchema.parse(c.plan))).toEqual(c.expect);
+  });
+
+  it("a plan without a report releases nothing", () => {
+    expect(released(deleteNodes(simple(), ["report"]))).toBeNull();
+  });
+
+  it("a field's source is offered in plain words, and the plan keeps the path", () => {
+    const classifier = samplePlan("simple").nodes.find((n) => n.type === "classifier")!;
+    expect(pathMeaning(classifier, "any.physics_research")).toBe("true if any item got the label physics_research");
+    expect(pathMeaning(classifier, "count")).toBe("number of items judged");
+    expect(pathMeaning(classifier, "proportion.other")).toBe("share of items labelled other, 0 to 1");
+    expect(pathMeaning(classifier, "max_score")).toBe("highest score of any item, 0 to 1");
+    expect(aggregateMeaning("count.a.b")).toBeNull();
+    expect(aggregateMeaning("evidence")).toBeNull();
+  });
+});
+
+describe("the one model the box runs", () => {
+  it("new model blocks name the pinned model, and a plan naming another is an error on that block", () => {
+    const pinned = pinnedModel();
+    const { plan, id } = addNode(simple(), "run_llm");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    expect(node.type === "run_llm" && node.config.model.id).toBe(pinned);
+    expect(lintPlan(plan).some((i) => /not the pinned model/.test(i.message))).toBe(false);
+
+    const other = clone(plan);
+    const llm = other.nodes.find((n) => n.id === id)!;
+    if (llm.type !== "run_llm") throw new Error();
+    llm.config.model.id = "another-model";
+    expect(lintPlan(other).filter((i) => i.severity === "error").map((i) => i.message)).toContain(
+      `${id}: model "another-model" is not the pinned model (${pinned})`,
+    );
+  });
+
+  it("follows the model the server says its trust file pins", () => {
+    const before = pinnedModel();
+    try {
+      setPinnedModel("pinned-elsewhere");
+      expect(pinnedModel()).toBe("pinned-elsewhere");
+      const { plan, id } = addNode(simple(), "classifier");
+      const node = plan.nodes.find((n) => n.id === id)!;
+      expect(node.type === "classifier" && node.config.model.id).toBe("pinned-elsewhere");
+      setPinnedModel(undefined); // a server that says nothing changes nothing
+      expect(pinnedModel()).toBe("pinned-elsewhere");
+    } finally {
+      setPinnedModel(before);
+    }
   });
 });

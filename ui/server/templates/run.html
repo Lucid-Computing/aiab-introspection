@@ -6,7 +6,7 @@
 <h1>Run <span class="mono" style="font-size: var(--text-xl)">{{ run.id }}</span></h1>
 <p class="run-meta">{% if run.plan and run.plan.digest %}<a class="link" href="/runs/{{ run.id }}/plan" title="{{ run.plan.digest }} · {{ 'signed by both parties' if run.plan.signed else 'signatures not verified' }}">{{ run.plan.agreement }} · <span class="mono">{{ run.plan.digest[7:15] }}</span></a>{% if not run.plan.signed %} (signatures not verified){% endif %} · {% else %}plan version not recorded · {% endif %}{{ run.by.user }} ({{ run.by.party }}) · {{ run.started[:16].replace("T", " ") }}{% if run.status == "running" %} · running, this page updates itself{% elif run.status == "interrupted" %} · interrupted, start a new one{% endif %}</p>
 
-{% if result is not defined %}{% set result = {"rows": [], "disclosed": none, "records": none, "seconds": none, "model": none, "image": none} %}{% endif %}
+{% if result is not defined %}{% set result = {"rows": [], "disclosed": none, "notes": [], "records": none, "seconds": none, "model": none, "image": none} %}{% endif %}
 {% if run.status != "running" %}
 <div class="result">
   <p class="result-title">{{ run.outcome.title }}</p>
@@ -16,11 +16,11 @@
     <thead><tr><th>Field</th><th>Value</th><th>Meaning</th></tr></thead>
     <tbody>
     {% for f in result.rows %}
-    <tr><td class="mono">{{ f.name }}</td><td class="result-value">{% if f.value is sameas true %}yes{% elif f.value is sameas false %}no{% else %}{{ f.value }}{% endif %}</td><td class="text-muted">{{ f.description }}</td></tr>
+    <tr><td class="mono">{{ f.name }}</td><td class="result-value">{% if f.value is sameas true %}yes{% elif f.value is sameas false %}no{% else %}{{ f.value }}{% endif %}</td><td>{{ f.meaning or f.description }}{% if f.meaning and f.description %}<br><span class="text-muted">described in the plan as “{{ f.description }}”</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
-  {% if result.min_count and result.min_count > 1 %}<p class="result-facts text-muted">Counts below {{ result.min_count }} are reported as 0.</p>{% endif %}
+  {% if result.notes %}<p class="result-facts text-muted">{{ result.notes | join(" ") }}</p>{% endif %}
   {% endif %}
   {% if result.disclosed %}{% set d = result.disclosed %}
   <p class="result-included">{{ d.included }} of {{ d.total }} records included{% if d.included < d.total %}; the plan's record or byte limit held back the rest{% endif %}.</p>

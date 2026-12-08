@@ -50,6 +50,7 @@ and the YAML are two projections of it:
 | `src/plan/graph.ts` | IR ↔ React Flow nodes and edges. Each input binding is one edge. |
 | `src/plan/ops.ts` | Graph and inspector edits: add, delete, connect (refuses cycles and type mismatches), rename. |
 | `src/plan/report.ts` | What a Final Report field may read: declared Value fields, or aggregates of classifications. |
+| `src/plan/released.ts` | What leaves the box: each report field with its type, its meaning in plain words and an example value. The agreement UI's pages show the same text (`ui/server/released.py`); `fixtures/released.json` holds the two to one wording. |
 | `src/plan/simulate.ts` | Deterministic mock run over synthetic logs. Nothing is executed. |
 | `src/plan/mockLogs.ts`, `samples.ts` | Synthetic log sources and the three example plans (written in the YAML DSL). |
 | `src/state/store.ts` | Editor state: the last valid plan, layout, the code text, persistence. |
