@@ -16,6 +16,7 @@ from aiab.audit.protocol import AuditError, canonical, clone, decode, sign_bytes
 from aiab.baked import executor as executor_module
 from aiab.baked.bundle import file_digest, load_bundle, make_certificate, write_certificate
 from aiab.baked.executor import execute
+from aiab.baked.models import allowed_models
 from aiab.baked.output import capacity, check_schema
 from aiab.baked.plan_ir import check_plan
 from aiab.baked.records import export_statement, scope_of, verify
@@ -267,6 +268,35 @@ async def test_broker_builds_prompts_and_preflights_each_node_before_inference(s
         ("check", 256),
         ("complete", 256),
     ]
+
+
+async def test_each_model_block_is_asked_of_the_model_it_names(setup):
+    _, trust, _, bundle, records = setup
+    other = allowed_models(trust)[1]["id"]
+
+    class Named(MockModel):
+        def __init__(self, name, asked):
+            self.name, self.asked = name, asked
+
+        async def complete(self, content, schema, max_output_tokens):
+            self.asked.append(self.name)
+            return await super().complete(content, schema, max_output_tokens)
+
+    class Models(MockModel):
+        asked = []
+
+        def select(self, model_id):
+            return Named(model_id, self.asked)
+
+    def change(p):
+        node(p, "effects")["config"]["model"]["id"] = other
+
+    plan = clone(bundle.plan)
+    change(plan)
+    check_plan(plan, allowed_models(trust))  # the box admits it: both models are listed
+    models = Models()
+    await execute(edited(bundle, change), records, models)
+    assert models.asked == [other, trust["model"]["id"]]  # effects, then destructive
 
 
 async def test_context_preflight_all_items_before_any_inference(setup):
