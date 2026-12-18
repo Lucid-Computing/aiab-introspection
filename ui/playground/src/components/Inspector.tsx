@@ -33,7 +33,7 @@ import {
 } from "../plan/types";
 import { wouldCycle } from "../plan/validate";
 import type { Action } from "../state/store";
-import { CommitInput, Field, LinesInput, NumberInput, PythonEditor, Select } from "./fields";
+import { CommitInput, Field, LinesInput, ModelField, NumberInput, PythonEditor, Select } from "./fields";
 import { CombineForm, FilterForm, PortPicker } from "./FilterForms";
 import { BLOCK_META, kindOf, SOURCE_OPTIONS, sourceLabel } from "./nodeMeta";
 import { TypeBadge } from "./PlanNodeView";
@@ -663,6 +663,7 @@ function ClassifierForm({
           )}
         </div>
       </Field>
+      <ModelField id={c.model.id} onChange={(id) => cfg({ model: { ...c.model, id } })} />
     </>
   );
 }
@@ -813,6 +814,7 @@ function RunLlmForm({ plan, node, set, op }: { plan: Plan; node: RunLlm; set: (n
           onChange={(e) => cfg({ user_prompt: e.target.value })}
         />
       </Field>
+      <ModelField id={c.model.id} onChange={(id) => cfg({ model: { ...c.model, id } })} />
       <OutputEditor plan={plan} node={node} op={op} set={set} />
     </>
   );

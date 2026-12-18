@@ -2,6 +2,7 @@
 import { python } from "@codemirror/lang-python";
 import CodeMirror from "@uiw/react-codemirror";
 import { Children, Fragment, isValidElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { MODELS } from "../plan/ops";
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -284,6 +285,28 @@ export function Select({
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * The model a block asks: one of the box's (MODELS). A plan that names another model still
+ * opens and shows it, marked, with the box's models to change to.
+ */
+export function ModelField({ id, onChange }: { id: string; onChange: (id: string) => void }) {
+  const other = !MODELS.includes(id);
+  return (
+    <div className="f">
+      <span className="f-label">Model</span>
+      <Select label="Model" value={id} onChange={(e) => onChange(e.target.value)}>
+        {other && <option value={id}>{`${id} (the box refuses it)`}</option>}
+        {MODELS.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </Select>
+      {other && <span className="f-hint danger">The box refuses a plan that names this model.</span>}
     </div>
   );
 }

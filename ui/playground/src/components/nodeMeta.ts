@@ -78,8 +78,6 @@ export function setSourceOptions(list: { id: string; label: string }[]): void {
   if (list.length) SOURCE_OPTIONS.splice(0, SOURCE_OPTIONS.length, ...list);
 }
 
-export const MODEL_OPTIONS = ["gpt-oss-safeguard-120b", "gpt-oss-120b", "llama-3.3-70b-instruct", "qwen3-32b"];
-
 /** The one line a block shows under its title: the setting worth seeing without opening it. */
 export function line(n: PlanNode): string {
   switch (n.type) {

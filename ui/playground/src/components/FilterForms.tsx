@@ -32,8 +32,7 @@ import {
   type RuleField,
 } from "../plan/types";
 import { wouldCycle } from "../plan/validate";
-import { LinesInput, NumberInput, Segmented, Select } from "./fields";
-import { MODEL_OPTIONS } from "./nodeMeta";
+import { LinesInput, ModelField, NumberInput, Segmented, Select } from "./fields";
 
 type Op = (r: { ok: true; plan: Plan } | { ok: false; message: string }, select?: string) => void;
 type Set = (n: PlanNode) => void;
@@ -440,17 +439,7 @@ function LlmForm({ node, config: c, set }: { node: FilterLogs; config: FilterLlm
       <details className="f">
         <summary className="f-label">More settings</summary>
         <div className="insp-more">
-          <label className="f">
-            <span className="f-label">Model</span>
-            <Select label="Model" value={l.model.id} onChange={(e) => put({ model: { ...l.model, id: e.target.value } })}>
-              {!MODEL_OPTIONS.includes(l.model.id) && <option value={l.model.id}>{l.model.id}</option>}
-              {MODEL_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </label>
+          <ModelField id={l.model.id} onChange={(id) => put({ model: { ...l.model, id } })} />
           <label className="f">
             <span className="f-label">Yes examples</span>
             <LinesInput value={l.yes_examples} onChange={(yes_examples) => put({ yes_examples })} />
