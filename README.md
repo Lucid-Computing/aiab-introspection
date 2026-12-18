@@ -7,6 +7,7 @@
 [![uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9?style=for-the-badge&logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
 [![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?style=for-the-badge&logo=ruff&logoColor=black)](https://docs.astral.sh/ruff/)
 [![Runs on Tinfoil](https://img.shields.io/badge/box-Tinfoil%20confidential%20VM-0B0B0B?style=for-the-badge)](static/deploy/tinfoil/audit/README.md)
+[![Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-D22128?style=for-the-badge&logo=apache&logoColor=white)](LICENSE)
 
 **[Scope](#scope)** · **[Quick start](#quick-start)** · **[Layout](#layout)** · **[Design spec](docs/AIAB_DESIGN_SPEC.md)** · **[Threat model](docs/THREAT_MODEL.md)** · **[Operations](docs/BAKED_PLAN_OPERATIONS.md)** · **[Contributing](#contributing-security-and-licence)**
 
@@ -54,6 +55,6 @@ The box's own README is at [static/README.md](static/README.md).
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md); coding agents start at [AGENTS.md](AGENTS.md).
 - **Security:** report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 - **Citation:** [CITATION.cff](CITATION.cff) ("Cite this repository" in the GitHub sidebar).
-- **Licence:** not yet chosen; the repository has no `LICENSE` file yet.
+- **Licence:** [Apache-2.0](LICENSE).
 
 Led by [Lucid Computing](https://lucidcomputing.ai).

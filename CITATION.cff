@@ -6,6 +6,7 @@ type: software
 authors:
   - name: "Lucid Computing"
 repository-code: "https://github.com/Lucid-Computing/aiab-introspection"
+license: Apache-2.0
 keywords:
   - ai-verification
   - confidential-computing
