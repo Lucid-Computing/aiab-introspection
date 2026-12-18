@@ -9,7 +9,20 @@ import { NEW_INPUT } from "./graph";
 
 export type OpResult = { ok: true; plan: Plan; note?: string } | { ok: false; message: string };
 
+/**
+ * The models a block may name, the pinned one first; the box refuses a plan that names any
+ * other. In agreement mode the server sends the box's own list (setModels, from
+ * agreement.ts); the standalone playground knows only the pinned model. New model blocks
+ * name the pinned model.
+ */
 export const DEFAULT_MODEL = { id: "gpt-oss-safeguard-120b", temperature: 0, max_output_tokens: 512 };
+export const MODELS: string[] = [DEFAULT_MODEL.id];
+export function setModels(ids: unknown): void {
+  const list = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string" && x !== "") : [];
+  if (!list.length) return;
+  MODELS.splice(0, MODELS.length, ...list);
+  DEFAULT_MODEL.id = list[0];
+}
 
 export function newNode(type: NodeType, id: string): PlanNode {
   switch (type) {

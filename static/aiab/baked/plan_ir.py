@@ -634,8 +634,13 @@ def _dotted(path: list) -> str:
     return out or "plan"
 
 
-def check_plan(raw: Any, trust_model: dict | None = None) -> Analysis:
-    """Check a plan document and derive the runtime's settings. Raises PlanError."""
+def check_plan(raw: Any, trust_model: dict | list[dict] | None = None) -> Analysis:
+    """Check a plan document and derive the runtime's settings. Raises PlanError.
+
+    ``trust_model`` is the model a plan may name, or the list of them (models.allowed_models);
+    None leaves the model ids unchecked."""
+    allowed = [trust_model] if isinstance(trust_model, dict) else list(trust_model or [])
+    allowed_ids = [m["id"] for m in allowed]
     issues: list[dict] = []
 
     def issue(message: str, node: str | None = None, path: list | None = None) -> None:
@@ -738,15 +743,16 @@ def check_plan(raw: Any, trust_model: dict | None = None) -> Analysis:
                     nid,
                     at + ["inputs", name],
                 )
-        if is_model_node(n) and trust_model is not None:
+        if is_model_node(n) and allowed:
             model = model_settings(n)
             where = at + ["config"] + (["llm"] if n["type"] == "filter_logs" else []) + ["model"]
-            if model["id"] != trust_model["id"]:
-                issue(
-                    f'{nid}: model "{model["id"]}" is not the pinned model ({trust_model["id"]})',
-                    nid,
-                    where + ["id"],
+            if model["id"] not in allowed_ids:
+                why = (
+                    f"is not the pinned model ({allowed_ids[0]})"
+                    if len(allowed_ids) == 1
+                    else f"is not one of the box's models ({', '.join(allowed_ids)})"
                 )
+                issue(f'{nid}: model "{model["id"]}" {why}', nid, where + ["id"])
             if model["temperature"] != 0:
                 issue(
                     f"{nid}: the box runs the model at temperature 0", nid, where + ["temperature"]

@@ -28,6 +28,7 @@ from aiab.baked.bundle import (
     restrictions,
     write_certificate,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
 from server.config import Settings
@@ -143,6 +144,12 @@ def load_trust(settings: Settings) -> dict[str, Any]:
         if trust is not None:
             return trust
     return decode(settings.trust_file.read_bytes())
+
+
+def model_ids(trust: dict[str, Any]) -> list[str]:
+    """The models a plan may name, as the box's own code lists them for this trust file
+    (aiab.baked.models): the pinned model first. Empty for a trust file that pins none."""
+    return [m["id"] for m in allowed_models(trust)] if trust.get("model") else []
 
 
 def agreement_state(

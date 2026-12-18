@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from aiab.baked.models import allowed_models
 from fastapi.testclient import TestClient
 
 from server import editing
@@ -92,6 +93,10 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
     doc = client.get(url).json()
     assert doc["plan"]["plan_id"] == "builder-test" and doc["issue"] is None
     assert doc["sources"] and all(s["id"] and s["label"] for s in doc["sources"])
+    # The models the box runs, from the box's own list: the pinned one first, then the routed.
+    trust = pv.load_trust(draft)
+    assert doc["models"] == [m["id"] for m in allowed_models(trust)]
+    assert doc["models"][0] == trust["model"]["id"] and len(doc["models"]) > 1
     assert doc["editable"] is False  # nobody pressed Edit yet
     plan = doc["plan"]
     node(plan, "filter")["config"]["llm"]["threshold"] = 0.8

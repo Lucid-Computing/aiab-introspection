@@ -6,6 +6,7 @@
  * parameter the page is the standalone playground: samples, localStorage, no server.
  */
 import { setSourceOptions } from "./components/nodeMeta";
+import { setModels } from "./plan/ops";
 import { type Plan, PlanSchema } from "./plan/types";
 import { validatePlan } from "./plan/validate";
 
@@ -41,6 +42,7 @@ export async function loadAgreement(id: string): Promise<ServerPlan> {
   if (!checked.ok) throw new Error(`The saved plan is not a valid graph: ${checked.issues[0]?.message}`);
   if (Array.isArray(body.sources))
     setSourceOptions(body.sources.filter((s: unknown) => s && typeof s === "object" && "id" in s && "label" in s));
+  setModels(body.models);
   return {
     plan: checked.plan,
     digest: String(body.digest),

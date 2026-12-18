@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
+import { addNode, connect, deleteNodes, MODELS, renameInput, renameNode, renameOutput, setModels } from "./ops";
 import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
@@ -581,3 +581,54 @@ function validatePlanOrThrow(p: Plan): Plan {
   if (!r.ok) throw new Error(r.issues[0]?.message);
   return r.plan;
 }
+
+describe("the models the box runs", () => {
+  const withModel = (model: string) => {
+    const { plan, id } = addNode(simple(), "run_llm");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    if (node.type !== "run_llm") throw new Error();
+    node.config.model.id = model;
+    return { plan, id };
+  };
+  /** The model errors on one block; the sample's own blocks name the real pinned model. */
+  const modelErrors = (plan: Plan, id: string) =>
+    lintPlan(plan)
+      .filter((i) => i.nodeId === id && i.severity === "error" && /model "/.test(i.message))
+      .map((i) => i.message);
+
+  it("standalone, only the pinned model is known: new blocks name it and any other is an error", () => {
+    const pinned = MODELS[0];
+    expect(MODELS).toEqual([pinned]);
+    const { plan, id } = addNode(simple(), "classifier");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    expect(node.type === "classifier" && node.config.model.id).toBe(pinned);
+    expect(modelErrors(plan, id)).toEqual([]);
+    const other = withModel("another-model");
+    expect(modelErrors(other.plan, other.id)).toEqual([
+      `${other.id}: model "another-model" is not the pinned model (${pinned})`,
+    ]);
+  });
+
+  it("follows the list the server sends: its models pass, others are refused, the first is the default", () => {
+    const before = [...MODELS];
+    try {
+      setModels(["pinned-here", "routed-a", "routed-b"]);
+      expect(MODELS).toEqual(["pinned-here", "routed-a", "routed-b"]);
+      const fresh = addNode(simple(), "run_llm");
+      const node = fresh.plan.nodes.find((n) => n.id === fresh.id)!;
+      expect(node.type === "run_llm" && node.config.model.id).toBe("pinned-here"); // the pinned one stays the default
+      const listed = withModel("routed-b");
+      expect(modelErrors(listed.plan, listed.id)).toEqual([]);
+      const other = withModel("gpt-oss-120b");
+      expect(modelErrors(other.plan, other.id)).toEqual([
+        `${other.id}: model "gpt-oss-120b" is not one of the box's models (pinned-here, routed-a, routed-b)`,
+      ]);
+      expect(validatePlan(other.plan).ok).toBe(true); // it still opens; only the lint marks it
+      setModels(undefined); // a server that says nothing changes nothing
+      setModels([]);
+      expect(MODELS).toEqual(["pinned-here", "routed-a", "routed-b"]);
+    } finally {
+      setModels(before);
+    }
+  });
+});
