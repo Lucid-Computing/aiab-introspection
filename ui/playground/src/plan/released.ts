@@ -43,7 +43,7 @@ export interface Released {
 
 const blockName = (n: PlanNode) => n.title || n.id;
 
-/** What a path into a classifier's answers means. Null when it is not one of the five. */
+/** What a path into the answers of an Auditor LLM in label mode (a classifier node) means. Null when it is not one of the five. */
 export function aggregateMeaning(path: string): string | null {
   const [head, label, ...rest] = path.split(".");
   if (rest.length) return null;
@@ -65,7 +65,7 @@ export function pathMeaning(source: PlanNode | undefined, path: string): string 
 const AGGREGATE_EXAMPLE: Record<string, unknown> = { count: 12, max_score: 0.93, proportion: 0.25, any: true };
 const TYPE_EXAMPLE: Record<string, unknown> = { boolean: true, integer: 3, number: 0.5, string: "text" };
 
-/** One sentence on what the classifier counts: an "item" is not always a session. */
+/** One sentence on what the Auditor LLM (a classifier node) counts: an "item" is not always a session. */
 export function itemNote(plan: Plan, classifier: Classifier): string | null {
   const ref = classifier.inputs.items;
   const source = ref ? nodeById(plan).get(splitRef(ref)[0]) : undefined;
@@ -75,7 +75,7 @@ export function itemNote(plan: Plan, classifier: Classifier): string | null {
     inputType(plan, classifier, "items") === "LogRecords"
       ? { per: classifier.config.group_by, window: classifier.config.window }
       : query;
-  if (!cut) return "An item is one entry of the list the classifier reads.";
+  if (!cut) return "An item is one entry of the list the Auditor LLM reads.";
   if (cut.per === "record") return "An item is one record.";
   return `An item is up to ${cut.window} record${cut.window === 1 ? "" : "s"} of one session; a longer session is several items.`;
 }

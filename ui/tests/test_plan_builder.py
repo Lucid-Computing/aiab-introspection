@@ -15,7 +15,7 @@ from server.auth import Account
 from server.config import load_settings
 
 ACTOR = {"username": "author", "party": "lab"}
-# The plan new agreements started from before the Query, Classifier and Report one.
+# The plan new agreements started from before the Query, Auditor LLM and Report one.
 FILTER_PLAN = Path(__file__).with_name("fixtures") / "filter-records-plan.json"
 
 

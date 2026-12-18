@@ -11,23 +11,25 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
   },
   filter_logs: {
     label: "Filter",
-    blurb: "Keeps only the records that match its rules, or that the model answers yes for.",
+    blurb: "Keeps only the records that match its rules, or that the auditor LLM answers yes for.",
   },
   combine_logs: {
     label: "AND / OR",
     blurb: "Joins two sets of records by record id.",
   },
+  // One block to a person, "Auditor LLM", in two modes: a classifier node (a label and a
+  // score for each item) and a run_llm node (a free prompt). See plan/ops.ts, LlmMode.
   classifier: {
-    label: "Classifier",
-    blurb: "Asks the model one fixed question about each item and keeps only a label and a score, so nothing the model writes can leave the box.",
+    label: "Auditor LLM",
+    blurb: "Asks the auditor LLM one fixed question about each item and keeps only a label and a score, so nothing the model writes can leave the box.",
   },
   run_python: {
     label: "Code",
     blurb: "Anything plain Python can compute between blocks, in code both parties read and signed; it runs sealed, with no files, network or model.",
   },
   run_llm: {
-    label: "LLM",
-    blurb: "A free model call with your own prompt, for a question the fixed audit cannot ask; its output shape is declared and checked.",
+    label: "Auditor LLM",
+    blurb: "Asks the auditor LLM with your own prompt, for a question a label cannot answer; its output shape is declared and checked.",
   },
   final_report: {
     label: "Report",
@@ -41,7 +43,8 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
 
 /**
  * A kind as a person sees it: the node types, plus Query (a Code block the builder writes,
- * see plan/query.ts), and AND and OR (one node type, combine_logs, by its op).
+ * see plan/query.ts), and AND and OR (one node type, combine_logs, by its op). The other
+ * way round, Auditor LLM is one block for two node types (classifier and run_llm).
  */
 export type BlockKind = NodeType | "query" | "and" | "or";
 

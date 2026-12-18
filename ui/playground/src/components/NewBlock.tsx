@@ -11,8 +11,12 @@ import { BLOCK_META, type BlockKind } from "./nodeMeta";
 /** dataTransfer type for a block kind dragged from the rail onto the diagram. */
 export const BLOCK_DRAG = "application/x-aiab-block";
 
-/** The kinds on the rail, in the order a plan usually runs them. */
-export const MAIN: BlockKind[] = ["input_logs", "query", "classifier", "run_llm", "and", "or", "final_report"];
+/**
+ * The kinds on the rail, in the order a plan usually runs them. "classifier" is the Auditor
+ * LLM entry: it adds the block in label mode, and the block's settings switch it to a free
+ * prompt (a run_llm node).
+ */
+export const MAIN: BlockKind[] = ["input_logs", "query", "classifier", "and", "or", "final_report"];
 
 /**
  * Kinds a person may still add but the rail does not show first. Empty: Filter, Code and the

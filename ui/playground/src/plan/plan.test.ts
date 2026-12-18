@@ -2,7 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, cannotAdd, connect, deleteNodes, MODELS, renameInput, renameNode, renameOutput, setModels } from "./ops";
+import {
+  addNode,
+  cannotAdd,
+  connect,
+  deleteNodes,
+  llmMode,
+  MODELS,
+  renameInput,
+  renameNode,
+  renameOutput,
+  setLlmMode,
+  setModels,
+} from "./ops";
 import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
@@ -10,6 +22,9 @@ import deployedPlan from "../../../../plan/plan.json";
 import { classificationShape, describeNode, describeOutput, reportShape } from "./shape";
 import { aggregateMeaning, pathMeaning, released } from "./released";
 import releasedCases from "./fixtures/released.json";
+import startingPlan from "../../../server/template/plan.json";
+import filterRecordsPlan from "../../../tests/fixtures/filter-records-plan.json";
+import { BLOCK_META, kindOf } from "../components/nodeMeta";
 import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
 import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
@@ -700,5 +715,148 @@ describe("what leaves the box", () => {
     expect(pathMeaning(classifier, "max_score")).toBe("highest score of any item, 0 to 1");
     expect(aggregateMeaning("count.a.b")).toBeNull();
     expect(aggregateMeaning("evidence")).toBeNull();
+  });
+});
+
+describe("Auditor LLM: one block to a person, two node types in the plan file", () => {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(sorted)
+      : x && typeof x === "object"
+        ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted((x as Record<string, unknown>)[k])]))
+        : x;
+  const text = (x: unknown) => JSON.stringify(sorted(x));
+  const load = (raw: unknown) => mustParse(JSON.stringify(raw));
+  const saved = (plan: Plan) => JSON.parse(planToJson(plan)) as { nodes: { id: string; type: string }[] };
+
+  it("the starting plan is Log Source → Query → Auditor LLM in label mode → Report, and saves back as it was", () => {
+    const plan = load(startingPlan);
+    expect(plan.nodes.map((n) => BLOCK_META[kindOf(n)].label)).toEqual(["Log Source", "Query", "Auditor LLM", "Report"]);
+    expect(plan.nodes.map((n) => n.type)).toEqual(["input_logs", "run_python", "classifier", "final_report"]);
+    expect(plan.nodes.map(llmMode)).toEqual([null, null, "label", null]);
+    const report = plan.nodes[3];
+    expect(report.type === "final_report" && report.config.fields.map((f) => [f.name, f.from])).toEqual([
+      ["flagged", "any.positive"],
+      ["items", "count"],
+    ]);
+    // Character for character, in the key order the server writes.
+    expect(text(saved(plan))).toBe(text(startingPlan));
+  });
+
+  it("every plan with a classifier node shows it as an Auditor LLM in label mode and saves back the same node", () => {
+    const plans: unknown[] = [startingPlan, filterRecordsPlan, deployedPlan, ...releasedCases.map((c) => c.plan)];
+    let seen = 0;
+    for (const raw of plans) {
+      const plan = load(raw);
+      const before = (raw as { nodes: { id: string; type: string }[] }).nodes.filter((n) => n.type === "classifier");
+      const after = saved(plan).nodes.filter((n) => n.type === "classifier");
+      expect(after.map(text)).toEqual(before.map(text));
+      for (const n of plan.nodes.filter((x) => x.type === "classifier")) {
+        expect(BLOCK_META[kindOf(n)].label).toBe("Auditor LLM");
+        expect(llmMode(n)).toBe("label");
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(3);
+  });
+
+  it("a run_llm node is the same block in free-prompt mode, and saves back the same node", () => {
+    const plan = samplePlan("multi-step");
+    const llm = plan.nodes.find((n) => n.type === "run_llm")!;
+    expect(BLOCK_META[kindOf(llm)].label).toBe("Auditor LLM");
+    expect(llmMode(llm)).toBe("free");
+    expect(mustParse(planToJson(plan)).nodes.find((n) => n.id === llm.id)).toEqual(llm);
+  });
+
+  it("is added in label mode and titled Auditor LLM, counting both modes", () => {
+    const a = addNode(samplePlan("multi-step"), "classifier");
+    const added = a.plan.nodes.find((n) => n.id === a.id)!;
+    expect(added.type).toBe("classifier");
+    // The sample holds one of each mode already.
+    expect(added.title).toBe("Auditor LLM 3");
+    expect(addNode(load(startingPlan), "classifier").plan.nodes.at(-1)!.title).toBe("Auditor LLM 2");
+  });
+
+  it("switching to a free prompt changes the node type and keeps id, title, model, input and the question", () => {
+    const plan = load(startingPlan);
+    const before = plan.nodes[2];
+    if (before.type !== "classifier") throw new Error();
+    const r = setLlmMode(plan, "classifier", "free");
+    if (!r.ok) throw new Error(r.message);
+    const after = r.plan.nodes[2];
+    if (after.type !== "run_llm") throw new Error("not a run_llm node");
+    expect([after.id, after.title, after.inputs]).toEqual([before.id, before.title, before.inputs]);
+    expect(after.config.model).toEqual(before.config.model);
+    // The box fills {{items}} with each item's text; without it the model would not see the item.
+    expect(after.config.user_prompt).toBe(`${before.config.instructions.trim()}\n\n{{items}}`);
+    expect(after.config.output).toEqual({ name: "results", type: "Items", fields: {} });
+    // The Report still reads it, and the check says a free prompt's items cannot be counted.
+    expect(r.plan.nodes[3].inputs).toEqual({ result: "classifier.results" });
+    expect(lintPlan(r.plan).filter((i) => i.severity === "error" && i.nodeId === "report").map((i) => i.message)).toEqual([
+      "report.result: receives Items, but this node accepts Classifications or Value. Aggregate raw content first (an Auditor LLM answering with labels, or Code).",
+      "report.flagged: Items cannot be reported",
+      "report.items: Items cannot be reported",
+    ]);
+    // Everything else is untouched.
+    expect(r.plan.nodes.filter((_, k) => k !== 2)).toEqual(plan.nodes.filter((_, k) => k !== 2));
+  });
+
+  it("switching back with what the block held gives the same plan; without it, a fresh label block with the prompt as its question", () => {
+    const plan = load(startingPlan);
+    const free = setLlmMode(plan, "classifier", "free");
+    if (!free.ok) throw new Error(free.message);
+    const back = setLlmMode(free.plan, "classifier", "label", plan.nodes[2]);
+    expect(back.ok && text(saved(back.plan))).toBe(text(startingPlan));
+
+    const fresh = setLlmMode(free.plan, "classifier", "label");
+    if (!fresh.ok) throw new Error(fresh.message);
+    const node = fresh.plan.nodes[2];
+    if (node.type !== "classifier") throw new Error();
+    const first = plan.nodes[2];
+    expect(node.config.instructions).toBe(first.type === "classifier" && first.config.instructions.trim());
+    expect(node.inputs).toEqual({ items: "query.items" });
+    expect(node.config.labels.map((l) => l.name)).toEqual(["flagged", "ok"]);
+    expect(setLlmMode(plan, "classifier", "label")).toEqual({ ok: true, plan });
+    expect(setLlmMode(plan, "query", "free").ok).toBe(false);
+  });
+
+  it("a free prompt with a renamed output and two inputs becomes a label block that reads its one list, and readers follow", () => {
+    const plan = samplePlan("multi-step");
+    const llm = plan.nodes.find((n) => n.type === "run_llm")!;
+    const port = llm.type === "run_llm" ? llm.config.output.name : "";
+    const readers = plan.nodes.filter((n) => Object.values(n.inputs).includes(`${llm.id}.${port}`)).map((n) => n.id);
+    expect(readers.length).toBeGreaterThan(0);
+    const r = setLlmMode(plan, llm.id, "label");
+    if (!r.ok) throw new Error(r.message);
+    const node = r.plan.nodes.find((n) => n.id === llm.id)!;
+    expect(node.type).toBe("classifier");
+    expect(Object.keys(node.inputs)).toEqual(["items"]);
+    for (const id of readers)
+      expect(Object.values(r.plan.nodes.find((n) => n.id === id)!.inputs)).toContain(`${llm.id}.results`);
+  });
+
+  it("the model can be chosen in both modes, and one the box does not run is refused in both", () => {
+    const plan = load(startingPlan);
+    const before = [...MODELS];
+    try {
+      setModels(["gpt-oss-safeguard-120b", "routed-a"]);
+      for (const mode of ["label", "free"] as const) {
+        const r = mode === "label" ? { ok: true as const, plan } : setLlmMode(plan, "classifier", "free");
+        if (!r.ok) throw new Error(r.message);
+        const withModel = (id: string): Plan => ({
+          ...r.plan,
+          nodes: r.plan.nodes.map((n) =>
+            n.type === "classifier" || n.type === "run_llm" ? ({ ...n, config: { ...n.config, model: { ...n.config.model, id } } } as typeof n) : n,
+          ),
+        });
+        const modelErrors = (p: Plan) => lintPlan(p).filter((i) => /model "/.test(i.message)).map((i) => i.message);
+        expect(modelErrors(withModel("routed-a"))).toEqual([]);
+        expect(modelErrors(withModel("other"))).toEqual([
+          'classifier: model "other" is not one of the box\'s models (gpt-oss-safeguard-120b, routed-a)',
+        ]);
+      }
+    } finally {
+      setModels(before);
+    }
   });
 });

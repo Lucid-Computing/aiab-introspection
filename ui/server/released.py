@@ -86,7 +86,7 @@ def item_note(nodes: dict[str, dict], classifier: dict) -> str | None:
     ):
         per, window = mark[1], int(mark[2])
     else:
-        return "An item is one entry of the list the classifier reads."
+        return "An item is one entry of the list the Auditor LLM reads."
     if per == "record":
         return "An item is one record."
     return (

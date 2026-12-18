@@ -679,7 +679,7 @@ def outcome(state: dict) -> dict:
             "an AND or OR block."
         ),
         "plan_classify_failed": (
-            "The plan failed in a classifier or model step (an LLM Filter is one): the model's "
+            "The plan failed in an Auditor LLM block (an LLM Filter is one): the model's "
             "answers did not fit, or an item could not be prepared."
         ),
         "plan_metric_failed": (
@@ -693,11 +693,11 @@ def outcome(state: dict) -> dict:
             "over long records."
         ),
         "model_output_truncated": (
-            "The classifier exhausted its output-token budget before completing its answer. "
+            "The auditor LLM exhausted its output-token budget before completing its answer. "
             "Review the model budget; no verdict was produced."
         ),
         "model_output_invalid": (
-            "The classifier did not return the required numeric score. Review the prompt and "
+            "The auditor LLM did not return the required numeric score. Review the prompt and "
             "model response contract; no verdict was produced."
         ),
     }.get(code, "")

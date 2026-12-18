@@ -30,7 +30,7 @@ export function fieldPath(f: ReportField): string {
 }
 
 export const CLASSIFICATION_PATHS = [
-  { path: "count", type: "integer", note: "number of items classified" },
+  { path: "count", type: "integer", note: "number of items judged" },
   { path: "max_score", type: "number", note: "highest score of any item" },
   { path: "count.<label>", type: "integer", note: "items with this label" },
   { path: "proportion.<label>", type: "number", note: "share of items with this label" },
