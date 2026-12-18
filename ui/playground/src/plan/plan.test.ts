@@ -22,12 +22,19 @@ import deployedPlan from "../../../../plan/plan.json";
 import { classificationShape, describeNode, describeOutput, reportShape } from "./shape";
 import { aggregateMeaning, pathMeaning, released } from "./released";
 import releasedCases from "./fixtures/released.json";
-import startingPlan from "../../../server/template/plan.json";
-import filterRecordsPlan from "../../../tests/fixtures/filter-records-plan.json";
 import { BLOCK_META, kindOf } from "../components/nodeMeta";
 import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
 import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
+
+// Two plans that live outside this folder. They are read when the tests run, not imported:
+// the site's image build type-checks this folder without the rest of ui/ (ui/Dockerfile).
+const outside = import.meta.glob<unknown>(
+  ["../../../server/template/plan.json", "../../../tests/fixtures/filter-records-plan.json"],
+  { eager: true, import: "default" },
+);
+const startingPlan = outside["../../../server/template/plan.json"];
+const filterRecordsPlan = outside["../../../tests/fixtures/filter-records-plan.json"];
 
 const samples = SAMPLE_SOURCES.map((s) => [s.key, samplePlan(s.key)] as const);
 const simple = () => samplePlan("simple");
