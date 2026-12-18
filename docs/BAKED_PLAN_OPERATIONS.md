@@ -129,7 +129,7 @@ Tinfoil instance and verifies the expected policy/attestation and health:
 ```sh
 PYTHONPATH=static static/.venv/bin/python static/deploy/tinfoil/audit/release.py \
   --source-ref dev --tag v0.2.0 \
-  --key-directory /home/jon/.local/share/aiab-audit-demo \
+  --key-directory ~/.local/share/aiab-audit-demo \
   --output /tmp/new-release-attempt --execute
 ```
 
@@ -161,12 +161,12 @@ Prepare an explicitly synthetic, genuinely signed request:
 ```sh
 uv run python -m auditor.baked --folder ../plan mock-export \
   --records ../plan/tests/transcripts/benign_coding.jsonl \
-  --private /home/jon/.local/share/aiab-audit-demo/logger.key \
+  --private ~/.local/share/aiab-audit-demo/logger.key \
   --submission-id demo-unique-001 --output /tmp/submission.json
 
 uv run python -m auditor.baked --folder ../plan submit \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --input /tmp/submission.json --output /tmp/admission.json
 ```
 
@@ -177,7 +177,7 @@ before sending private data, and attaches the signed plan folder to the submissi
 ```sh
 uv run python -m auditor.baked --folder ../plan report \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --run-id RUN_ID --input-commitment sha256:EXPECTED \
   --output /tmp/report.json
 ```

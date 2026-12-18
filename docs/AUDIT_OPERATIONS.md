@@ -81,19 +81,19 @@ wrong; signing their hash does not prove scientific validity.
 ## Automated release
 
 Commit/push the chosen source revision first. Run from a clean checkout, using the
-existing `gh` login and `/home/jon/.tinfoil/config.json` admin credential. Credentials
+existing `gh` login and `~/.tinfoil/config.json` admin credential. Credentials
 are never passed in command arguments, placed in Git, or uploaded to CI. The
 coordinator is local; image construction and measurement execute on GitHub runners.
 
 ```sh
 PYTHONPATH=. uv run python deploy/tinfoil/audit/release.py \
   --source-ref feat/signed-plan-audit-execution --tag v0.1.4 \
-  --key-directory /home/jon/.local/share/aiab-audit-demo \
+  --key-directory ~/.local/share/aiab-audit-demo \
   --output /private/release-plan
 # Executes the complete selected release; choose an unused tag/output directory.
 PYTHONPATH=. uv run python deploy/tinfoil/audit/release.py \
   --source-ref feat/signed-plan-audit-execution --tag v0.1.4 \
-  --key-directory /home/jon/.local/share/aiab-audit-demo \
+  --key-directory ~/.local/share/aiab-audit-demo \
   --output /private/release-attempt --execute
 ```
 

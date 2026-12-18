@@ -5,7 +5,7 @@ Running this on your own machine? Start with the [PM quick start](PM_DEMO.md).
 On the configured development host, launch from any directory:
 
 ```sh
-/home/jon/projects/aiab-audit-execution/scripts/demo-live
+<checkout>/scripts/demo-live
 ```
 
 Or, from a checkout containing this script, run `./scripts/demo-live`.
