@@ -1,9 +1,10 @@
 # ui/playground: the plan builder
 
-The editor for audit plans: a graph of block types (Log Source, Filter, AND / OR, Classifier,
-Run Python, Run LLM, Final Report) that can be edited as a graph or as YAML. Each card shows what the
-block reads and the type and shape of what it produces, so types can be checked across every
-connection. The same rules run in the box (`static/aiab/baked/plan_ir.py`): a plan that is
+The editor for audit plans: a graph of blocks that can be edited as a graph or as YAML. The
+menu offers Log Source, Query, Classifier, LLM, AND, OR and Report; a plan that holds a Filter,
+a Code block or a Records report still loads and edits, they are only off the menu. Each card
+shows what the block reads and the type and shape of what it produces, so types can be checked
+across every connection. The same rules run in the box (`static/aiab/baked/plan_ir.py`): a plan that is
 valid here is a plan the box loads.
 
 Two modes, one bundle:
