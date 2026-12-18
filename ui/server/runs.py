@@ -756,8 +756,8 @@ def sent_sessions(
 def run_counts(settings: Settings, state: dict) -> dict | None:
     """Sessions sent, dropped and classified for the run page. Sent and dropped come from
     what the UI sent (``sent_sessions``); what reaches the classifier is worked out from the
-    frozen plan when the classifier reads the Log Source directly. With a Filter, AND or OR
-    between them the box decides which records go on, so it is not worked out here.
+    frozen plan when the classifier reads the Log Source directly. With a Query, Filter, AND
+    or OR between them the box decides what goes on, so it is not worked out here.
     Classified comes only from fields of the verified report that count the classifier's
     items. Those are items, not sessions: a session longer than the classifier's window is
     several items. None for runs saved before runs recorded their sessions."""
