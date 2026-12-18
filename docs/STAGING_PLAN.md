@@ -1,4 +1,4 @@
-# Dev launch update — 30 Oct 2026
+# Dev launch update: 30 Oct 2026
 
 The environment branch is now `dev`. The initial launch reuses staging’s config repository
 and enclave image, with a separate `aiab-dev` Tinfoil instance and `aiab-ui-dev` Render

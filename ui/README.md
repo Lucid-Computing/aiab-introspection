@@ -1,4 +1,4 @@
-# ui/ — the agreement UI
+# ui/: the agreement UI
 
 Where the lab and the auditor edit, dry-run, sign and track the plan, and watch the build and attestation. Design: section 4 of [docs/AIAB_DESIGN_SPEC.md](../docs/AIAB_DESIGN_SPEC.md). Nothing here is part of the enclave image.
 
