@@ -1,14 +1,28 @@
 # AIAB (Auditor-in-a-Box)
 
-Privacy-preserving inference introspection inside a confidential VM. The lab and the auditor agree on an audit plan, both sign it, and the box runs exactly that plan over signed logs and returns a small signed report.
+**Privacy-preserving inference introspection inside a confidential VM.** The lab and the auditor agree on an audit plan, both sign it, and the box runs exactly that plan over signed logs and returns a small signed report.
 
-**Full requirements are not yet complete.** See the [requirement-by-requirement audit and remaining work](docs/REQUIREMENTS_COMPLIANCE.md).
+[![Check](https://img.shields.io/github/actions/workflow/status/Lucid-Computing/aiab-introspection/check.yml?branch=master&style=for-the-badge&label=check&logo=githubactions&logoColor=white)](https://github.com/Lucid-Computing/aiab-introspection/actions/workflows/check.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](static/pyproject.toml)
+[![uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9?style=for-the-badge&logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
+[![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?style=for-the-badge&logo=ruff&logoColor=black)](https://docs.astral.sh/ruff/)
+[![Runs on Tinfoil](https://img.shields.io/badge/box-Tinfoil%20confidential%20VM-0B0B0B?style=for-the-badge)](static/deploy/tinfoil/audit/README.md)
+[![Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-D22128?style=for-the-badge&logo=apache&logoColor=white)](LICENSE)
+
+**[Scope](#scope)** · **[Quick start](#quick-start)** · **[Layout](#layout)** · **[Design spec](docs/AIAB_DESIGN_SPEC.md)** · **[Threat model](docs/THREAT_MODEL.md)** · **[Operations](docs/BAKED_PLAN_OPERATIONS.md)** · **[Contributing](#contributing-security-and-licence)**
+
+## Scope
+
+> [!IMPORTANT]
+> This is a research prototype, and the full requirements are not yet complete: see the [requirement-by-requirement audit and remaining work](docs/REQUIREMENTS_COMPLIANCE.md). A report covers only the records submitted to the box and checked against the agreed scope, subject to the confidential VM's assumptions. It does not establish datacenter-wide coverage, the absence of prohibited activity, or the fraction of compute spent on AI research, and inference that bypasses the logging proxy is not observed. Tinfoil hosts the hardware and is a party to the trust assumptions. Details: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 The current implementation targets the folder-based v0.5 spec. See [baked-plan operations](docs/BAKED_PLAN_OPERATIONS.md) for signing, build/deployment, submission and report verification. [AUDIT_SERVICE.md](docs/AUDIT_SERVICE.md) documents the prior registered-JSON API.
 
 Live audit API: https://aiab-signed-audit.lucid-computing.containers.tinfoil.dev ([health](https://aiab-signed-audit.lucid-computing.containers.tinfoil.dev/aiab/health)). See [deployment setup](static/deploy/tinfoil/audit/README.md) and the [current run commands](docs/BAKED_PLAN_OPERATIONS.md).
 
 Explore a recorded run: [Inside an audit](https://aiab-signed-audit-run.surge.sh). Operator commands: [evaluation, offline verification and release automation](docs/AUDIT_OPERATIONS.md).
+
+## Layout
 
 The repository is split into four parts. See [docs/AIAB_DESIGN_SPEC.md](docs/AIAB_DESIGN_SPEC.md) for the design.
 
@@ -21,13 +35,26 @@ The repository is split into four parts. See [docs/AIAB_DESIGN_SPEC.md](docs/AIA
 
 Shared material lives at the root: `docs/` (specs), `.github/` (workflows), `.dockerignore` (the image build allowlist; the build context is this directory).
 
-Quick start for the box:
+## Quick start
+
+The box, with Python 3.12 and [uv](https://docs.astral.sh/uv/):
 
 ```sh
 cd static
 uv sync --locked
 make check          # lint + tests
-make image          # builds the enclave image from the repository root
+make image          # needs Docker; builds the enclave image from the repository root
 ```
 
+`make check` ends with pytest's summary line, `N passed`. From the repository root, `make check` runs the checks of all three parts in the order CI runs them.
+
 The box's own README is at [static/README.md](static/README.md).
+
+## Contributing, security and licence
+
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md); coding agents start at [AGENTS.md](AGENTS.md).
+- **Security:** report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+- **Citation:** [CITATION.cff](CITATION.cff) ("Cite this repository" in the GitHub sidebar).
+- **Licence:** [Apache-2.0](LICENSE).
+
+Led by [Lucid Computing](https://lucidcomputing.ai).
