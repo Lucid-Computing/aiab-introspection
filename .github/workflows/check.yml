@@ -4,6 +4,9 @@
 name: Check
 on:
   pull_request:
+  # And on master after a merge, so the README's CI badge reports the default branch.
+  push:
+    branches: [master]
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
@@ -13,6 +16,7 @@ jobs:
   static:
     name: box (static/)
     runs-on: ubuntu-24.04   # the box's worker runs on Linux x86_64 only, and so do its tests
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: static
@@ -27,6 +31,7 @@ jobs:
   ui:
     name: UI (ui/)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ui
@@ -44,6 +49,7 @@ jobs:
   logger:
     name: logger (logger/)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: logger
