@@ -1,4 +1,4 @@
-import { type Dispatch, useEffect, useState } from "react";
+import { type Dispatch, useEffect, useMemo, useState } from "react";
 import { AGREEMENT } from "../agreement";
 import { connect, DEFAULT_INCLUDED, deleteNodes, disconnect, renameInput, renameOutput, updateNode } from "../plan/ops";
 import { accepts, INPUT_RULES, inputType, outputPort } from "../plan/ports";
@@ -34,6 +34,7 @@ import {
   type RunPython,
 } from "../plan/types";
 import { wouldCycle } from "../plan/validate";
+import { keptSessions, refreshSessions, type SessionList } from "../sessions";
 import type { Action } from "../state/store";
 import { CommitInput, Field, LinesInput, ModelField, NumberInput, PythonEditor, Select } from "./fields";
 import { CombineForm, FilterForm, PortPicker } from "./FilterForms";
@@ -436,17 +437,6 @@ function QueryForm({ node, query, set }: { node: RunPython; query: Query; set: (
   );
 }
 
-interface SessionRow {
-  id: string;
-  title: string;
-  who: string;
-  started: string;
-  /** null for a part of a plant's run on its hub: its records are fetched by a run. */
-  records: number | null;
-  /** What a run sends for it, in bytes; for a part on the hub, its size there. */
-  bytes: number;
-}
-
 /**
  * Which sessions the agreement reads: the ones ticked, and none to begin with. A run can
  * send only so much, so the picker shows each session's size and the total against that
@@ -464,32 +454,37 @@ function SessionPicker({
   onChange: (sessions: string[]) => void;
 }) {
   // Every log source's sessions, so a session ticked in one source stays in Selected
-  // (with its title) after the pane moves to another source.
-  const [bySource, setBySource] = useState<Record<string, SessionRow[]> | null>(null);
+  // (with its title) after the pane moves to another source. The lists fetched last time
+  // show at once; fresh ones are fetched behind them and replace them only if they differ.
+  const [lists, setLists] = useState<Record<string, SessionList> | null>(() => {
+    const known = SOURCE_OPTIONS.map((o) => [o.id, keptSessions(o.id)] as const);
+    return known.every(([, list]) => list) ? (Object.fromEntries(known) as Record<string, SessionList>) : null;
+  });
   const [q, setQ] = useState("");
-  // The most a run can send, in bytes, as the server says; null when it sets no limit.
-  const [limit, setLimit] = useState<number | null>(null);
   // How many sessions the last Select all or Select this page left out for their size.
   const [left, setLeft] = useState(0);
   const [page, setPage] = useState(0);
   useEffect(() => {
     let live = true;
     if (!AGREEMENT) return;
-    Promise.all(
-      SOURCE_OPTIONS.map((o) =>
-        fetch(`/logs/sessions.json?logs=${encodeURIComponent(o.id)}`, { credentials: "same-origin" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((body) => {
-            if (live && body && typeof body.limit === "number") setLimit(body.limit);
-            return [o.id, body && body.source === o.id ? (body.sessions as SessionRow[]) : []] as const;
-          })
-          .catch(() => [o.id, [] as SessionRow[]] as const),
-      ),
-    ).then((pairs) => live && setBySource(Object.fromEntries(pairs)));
+    Promise.all(SOURCE_OPTIONS.map(async (o) => [o.id, await refreshSessions(o.id)] as const)).then((pairs) => {
+      if (!live) return;
+      setLists((shown) =>
+        shown && pairs.length === Object.keys(shown).length && pairs.every(([id, list]) => shown[id] === list)
+          ? shown
+          : Object.fromEntries(pairs),
+      );
+    });
     return () => {
       live = false;
     };
   }, []);
+  const bySource = useMemo(
+    () => (lists ? Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, list.sessions])) : null),
+    [lists],
+  );
+  // The most a run can send, in bytes, as the server says; null when it sets no limit.
+  const limit = Object.values(lists ?? {}).reduce<number | null>((n, list) => list.limit ?? n, null);
   useEffect(() => setLeft(0), [source]);
   useEffect(() => setPage(0), [source, q]);
   const rows = bySource ? (bySource[source] ?? []) : null;

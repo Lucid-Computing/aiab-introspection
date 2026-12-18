@@ -293,23 +293,29 @@ details.info > summary { font-size: var(--text-sm); }
 .vflow li.has-error .vflow-node { border-color: var(--destructive); }
 .spinner--sm { width: 12px; height: 12px; border-width: 2px; vertical-align: -1px; margin-right: 4px; }
 
+/* ---- a page that refreshes itself (live.js) and has not been answered for a while;
+        bottom left, clear of the Feedback button ---- */
+.live-note { position: fixed; left: var(--space-6); bottom: var(--space-4); z-index: 40; max-width: calc(100vw - 2 * var(--space-6) - 88px); margin: 0; padding: var(--space-2) var(--space-4); border: var(--border-strong); background: var(--paper-1); font-size: var(--text-sm); color: var(--ink-2); }
+.live-note[hidden] { display: none; }
+
 /* ---- run page: the system map. One class per step state on the svg (s-<step>-<status>)
-        colours that step's edges, labels, chips and nodes. ---- */
+        colours that step's edges, labels, chips and nodes. A step that changes shows its
+        new colours at once: nothing fades. ---- */
 button[disabled], .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
 .map-wrap { border: var(--border-strong); background: var(--paper-1); padding: var(--space-4) var(--space-4) var(--space-3); margin: 0 0 var(--space-8); }
 .map { width: 100%; height: auto; display: block; font-family: var(--font-mono); }
 .map .region rect { fill: none; stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 6 4; }
 .map .rt { font-size: 13px; font-weight: 600; fill: var(--ink-1); }
 .map .rs { font-size: 10px; fill: var(--ink-3); }
-.map .node rect { fill: var(--paper-1); stroke: var(--paper-3); stroke-width: 2; transition: stroke 0.4s; }
-.map .nt { font-size: 13px; font-weight: 600; fill: var(--ink-3); transition: fill 0.4s; }
+.map .node rect { fill: var(--paper-1); stroke: var(--paper-3); stroke-width: 2; }
+.map .nt { font-size: 13px; font-weight: 600; fill: var(--ink-3); }
 .map .ns { font-size: 11px; fill: var(--ink-3); }
 .map .node.n-ctx rect { stroke: var(--ink-2); } .map .node.n-ctx .nt { fill: var(--ink-1); }
-.map .edge { fill: none; stroke: var(--paper-3); stroke-width: 2; marker-end: url(#m-grey); transition: stroke 0.4s; }
+.map .edge { fill: none; stroke: var(--paper-3); stroke-width: 2; marker-end: url(#m-grey); }
 .map .edge.two { marker-start: url(#m-grey); }
 .map .edge.dotted { stroke-dasharray: 2 5; stroke-linecap: round; }
 .map .edge.ctx { stroke: var(--paper-3); stroke-dasharray: 3 4; }
-.map .el { font-size: 11.5px; fill: var(--ink-3); transition: fill 0.4s; } .map .el.ctx { fill: var(--ink-3); }
+.map .el { font-size: 11.5px; fill: var(--ink-3); } .map .el.ctx { fill: var(--ink-3); }
 .map .chip circle { fill: var(--paper-3); } .map .chip text { font-size: 10px; font-weight: 600; fill: var(--ink-2); }
 @keyframes march { to { stroke-dashoffset: -28; } }
 .map.s-verify-done .e-verify { stroke: var(--ink-1); marker-end: url(#m-ink); } .map.s-verify-done .e-verify.two { marker-start: url(#m-ink); } .map.s-verify-done .l-verify { fill: var(--ink-1); } .map.s-verify-done .c-verify circle { fill: var(--ink-1); } .map.s-verify-done .c-verify text { fill: var(--paper-1); } .map.s-verify-done .n-verify rect { stroke: var(--ink-1); } .map.s-verify-done .n-verify .nt { fill: var(--ink-1); }

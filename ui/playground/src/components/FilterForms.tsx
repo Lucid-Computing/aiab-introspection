@@ -60,16 +60,23 @@ function loadSessions(source: string): Promise<SessionRow[]> {
       fetch(`/logs/sessions.json?logs=${encodeURIComponent(source)}`, { credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : null))
         .then((body) => (body && body.source === source ? (body.sessions as SessionRow[]) : []))
-        .catch(() => []),
+        .catch(() => [])
+        .then((rows) => {
+          ready.set(source, rows);
+          return rows;
+        }),
     );
   return loaded.get(source)!;
 }
 
+/** The lists already fetched, so a pane that opens again shows its list at once. */
+const ready = new Map<string, SessionRow[]>();
+
 function useSessions(source: string | undefined): SessionRow[] | null {
-  const [rows, setRows] = useState<SessionRow[] | null>(null);
+  const [rows, setRows] = useState<SessionRow[] | null>(() => (source && ready.get(source)) || null);
   useEffect(() => {
     let live = true;
-    setRows(null);
+    setRows((source && ready.get(source)) || null);
     if (source) loadSessions(source).then((r) => live && setRows(r));
     return () => {
       live = false;
