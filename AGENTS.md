@@ -56,5 +56,5 @@ Plain, dense, active voice, short sentences. Numbers with units and conditions. 
 | `plan/` | An example signed audit plan the docs' CLI commands use |
 | `ui/` | The agreement UI: edit, review, sign and run agreements; never part of the image |
 | `logger/` | The logger's side: serves log metadata to the UI and seals chosen records to the box |
-| `docs/` | Specs, operations, threat model; `docs/archive/` is history |
+| `docs/` | Specs, operations, threat model |
 | `.github/` | Workflows: checks, image builds, the release, the keys pull request check |
