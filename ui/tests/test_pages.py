@@ -597,34 +597,15 @@ def test_a_running_run_updates_in_place_instead_of_reloading(client, monkeypatch
     assert client.get("/assets/live.js").status_code == 200
 
 
-def test_how_it_works_follows_the_post_and_shows_its_drawings(client):
+def test_how_it_works_is_four_short_lines(client):
+    """The page says what the box guarantees in four lines and nothing else: no sections,
+    no drawings."""
     page = client.get("/how").text
-    headings = re.findall(r"<h2>(.*?)</h2>", page)
-    assert headings == [
-        "The problem",
-        "The idea",
-        "Three parts",
-        "Five steps",
-        "1. Attestation",
-        "2. Making the plan",
-        "3. Signing the plan",
-        "4. Sending the plan and the logs",
-        "5. Running the audit and the report",
-        "What it does not prove",
-        "Giving feedback to us",
+    assert re.findall(r"<strong>(.*?)</strong>", page.split("<main")[1].split("</main>")[0]) == [
+        "Only runs signed plans.",
+        "Checks what comes in.",
+        "Only a short report comes out.",
+        "Attested.",
     ]
-    figures = re.findall(r'src="/assets/how/([a-z-]+\.png)"', page)
-    assert figures == [
-        "structure.png",
-        "workflow.png",
-        "attestation.png",
-        "plan-graph.png",
-        "signing.png",
-        "encryption.png",
-        "run.png",
-    ]
-    for name in figures:
-        assert client.get(f"/assets/how/{name}").status_code == 200
-    # The post's Python-block screenshot shows real session names; it stays out.
-    assert "plan-python" not in page
+    assert "<h2>" not in page and "<figure" not in page and "/assets/how/" not in page
     assert '<a class="nav-link active" href="/how">How it works</a>' in page
