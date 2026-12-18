@@ -68,7 +68,7 @@ export function lintPlan(plan: Plan): Issue[] {
           n.id,
           at(i, "inputs", name),
           `${n.id}.${name}: receives ${t}, but this node accepts ${acceptedTypes(n.type).join(" or ")}` +
-            (n.type === "final_report" ? ". Aggregate raw content first (Classifier or Run Python)." : ""),
+            (n.type === "final_report" ? ". Aggregate raw content first (an Auditor LLM answering with labels, or Code)." : ""),
         );
     }
     // The box runs the models of its list and refuses a plan that names any other.
@@ -117,15 +117,15 @@ export function lintPlan(plan: Plan): Issue[] {
         break;
       }
       case "classifier": {
-        if (!n.inputs.items) todo(n.id, at(i, "inputs"), `${n.id}: connect logs or items to classify`);
+        if (!n.inputs.items) todo(n.id, at(i, "inputs"), `${n.id}: connect the items to ask about`);
         const names = n.config.labels.map((l) => l.name);
-        if (names.length < 2) err(n.id, at(i, "config", "labels"), `${n.id}: a classifier needs at least two labels`);
+        if (names.length < 2) err(n.id, at(i, "config", "labels"), `${n.id}: an Auditor LLM needs at least two labels`);
         const dup = names.find((l, k) => names.indexOf(l) !== k);
         if (dup) err(n.id, at(i, "config", "labels"), `${n.id}: label "${dup}" appears twice`);
         if (names.includes("abstain"))
           err(n.id, at(i, "config", "labels"), `${n.id}: "abstain" is reserved for scores below the threshold`);
         if (!n.config.instructions.trim())
-          warn(n.id, at(i, "config", "instructions"), `${n.id}: no classification instructions`);
+          warn(n.id, at(i, "config", "instructions"), `${n.id}: write the question to ask about each item`);
         break;
       }
       case "run_python":
@@ -162,13 +162,13 @@ export function lintPlan(plan: Plan): Issue[] {
             err(
               n.id,
               at(i, "config", "output", "type"),
-              `${n.id}: a model call produces Items (one answer per item) or a Value`,
+              `${n.id}: a free prompt produces Items (one answer per item) or a Value`,
             );
           if (out.type === "Value" && !Object.keys(out.fields).length)
             err(
               n.id,
               at(i, "config", "output", "fields"),
-              `${n.id}: a model call producing a Value must declare its fields`,
+              `${n.id}: a free prompt producing a Value must declare its fields`,
             );
           const lists = ins.filter((k) => ["LogRecords", "Items"].includes(inputType(plan, n, k) ?? ""));
           if (out.type === "Items" && lists.length !== 1)

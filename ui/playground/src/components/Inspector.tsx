@@ -1,6 +1,17 @@
 import { type Dispatch, useEffect, useMemo, useState } from "react";
 import { AGREEMENT } from "../agreement";
-import { connect, DEFAULT_INCLUDED, deleteNodes, disconnect, renameInput, renameOutput, updateNode } from "../plan/ops";
+import {
+  connect,
+  DEFAULT_INCLUDED,
+  deleteNodes,
+  disconnect,
+  type LlmMode,
+  llmMode,
+  renameInput,
+  renameOutput,
+  setLlmMode,
+  updateNode,
+} from "../plan/ops";
 import { accepts, INPUT_RULES, inputType, outputPort } from "../plan/ports";
 import { CLASSIFICATION_PATHS, classifierLabels, fieldPath, reportSource } from "../plan/report";
 import { blockPython, narrowing, planPython } from "../plan/python";
@@ -60,6 +71,7 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
       ? dispatch({ type: "setPlan", plan: r.plan, select })
       : dispatch({ type: "toast", text: r.message, kind: "error" });
   const query = parseQuery(node);
+  const mode = llmMode(node);
   const kind = kindOf(node);
   const meta = BLOCK_META[kind];
   const own = issues.filter((i) => i.nodeId === node.id);
@@ -90,6 +102,29 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
           onChange={(e) => set({ ...node, title: e.target.value || undefined })}
         />
       </Field>
+      {mode && (
+        <Field
+          label="Answer"
+          hint={
+            mode === "label"
+              ? "The auditor LLM answers each item with one of the labels below and a score. A Report can count these."
+              : "Your own prompt and the output you declare. A Report cannot count these answers; it can release the fields of a Value."
+          }
+        >
+          <Select
+            value={mode}
+            onChange={(e) => {
+              const to = e.target.value as LlmMode;
+              // Coming back to a mode brings back what the block held in it.
+              lastInMode.set(`${node.id} ${mode}`, node);
+              op(setLlmMode(plan, node.id, to, lastInMode.get(`${node.id} ${to}`)));
+            }}
+          >
+            <option value="label">a label and a score for each item</option>
+            <option value="free">free prompt</option>
+          </Select>
+        </Field>
+      )}
       <InputsEditor plan={plan} node={node} op={op} />
 
       {node.type === "input_logs" && <InputLogsForm node={node} set={set} />}
@@ -127,6 +162,9 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
 }
 
 type Op = (r: { ok: true; plan: Plan } | { ok: false; message: string }, select?: string) => void;
+
+/** An Auditor LLM block as it last stood in each mode, while the page is open ("<id> <mode>"). */
+const lastInMode = new Map<string, PlanNode>();
 
 /** What comes into the block (top of the pane) or what goes out (bottom), as a short list. */
 function IoLine({ plan, node, side }: { plan: Plan; node: PlanNode; side: "in" | "out" }) {
@@ -303,7 +341,7 @@ function PlanPanel({
   );
 }
 
-/** Run Python and Run LLM name their inputs (the names are the arguments); other blocks are wired on the diagram. */
+/** Code and a free-prompt Auditor LLM name their inputs (the names are the arguments); other blocks are wired on the diagram. */
 function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }) {
   const rule = INPUT_RULES[node.type];
   if (rule.kind !== "dynamic") return null;
@@ -315,7 +353,7 @@ function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }
     );
   const label = (id: string) => plan.nodes.find((n) => n.id === id)?.title || id;
   const names = Object.keys(node.inputs);
-  // A Query block reads one block; Code and LLM blocks may read several, each
+  // A Query block reads one block; Code and free-prompt Auditor LLM blocks may read several, each
   // under the name their code or prompt uses.
   const single = isQuery(node);
   const named = !single && names.length > 0;
@@ -640,13 +678,13 @@ function ClassifierForm({
         </div>
       </div>
       )}
-      <Field label="Prompt" hint="The question the model answers about each item. Examples go here too.">
+      <Field label="Prompt" hint="The question the auditor LLM answers about each item. Examples go here too.">
         <textarea rows={5} value={c.instructions} onChange={(e) => cfg({ instructions: e.target.value })} />
       </Field>
       <details className="f">
-        <summary className="f-label">Answers the model may give</summary>
+        <summary className="f-label">Answers the auditor LLM may give</summary>
         <span className="f-hint">
-          The model must answer each question with one of these labels, never free text. That is why only counts
+          The auditor LLM must answer each question with one of these labels, never free text. That is why only counts
           can leave the box. A flagged label counts as a finding in the report.
         </span>
         <table className="io labels">
@@ -988,7 +1026,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
           checked={c.privacy.allow_free_text}
           onChange={(e) => cfg({ privacy: { ...c.privacy, allow_free_text: e.target.checked } })}
         />
-        Allow text fields written by the model
+        Allow text fields written by the auditor LLM
       </label>
     </>
   );

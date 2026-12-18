@@ -232,7 +232,7 @@ export function applyRules(c: FilterRules, records: LogRecord[]): LogRecord[] {
 /** Why the sample logs cannot stand in for this block's records, or null when they can. */
 function uncountable(node: FilterLogs, sample: LogRecord[]): string | null {
   const c = node.config;
-  if (c.mode === "llm") return "the model decides in the box";
+  if (c.mode === "llm") return "the auditor LLM decides in the box";
   if (!c.rules.length || c.rules.some((r) => ruleIssue(r))) return "the rules are not finished";
   const agents = new Set(sample.map((r) => r.agent_id));
   const sessions = new Set(sample.map((r) => r.session_id));

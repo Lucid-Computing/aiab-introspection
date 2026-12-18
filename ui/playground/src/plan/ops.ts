@@ -2,8 +2,17 @@
  * Edits made from the graph and the inspector. Each takes a valid plan and returns a valid
  * plan (or a reason for refusing), so the IR never leaves the structural tier.
  */
-import { accepts, INPUT_RULES, nodeById, outputPort, splitRef } from "./ports";
-import { isReport, type MetadataField, type NodeType, type Plan, type PlanNode, type RecordsReport } from "./types";
+import { accepts, INPUT_RULES, inputType, nodeById, outputPort, splitRef } from "./ports";
+import {
+  type Classifier,
+  isReport,
+  type MetadataField,
+  type NodeType,
+  type Plan,
+  type PlanNode,
+  type RecordsReport,
+  type RunLlm,
+} from "./types";
 import { validatePlan, wouldCycle } from "./validate";
 import { NEW_INPUT } from "./graph";
 
@@ -142,17 +151,18 @@ const LABEL: Record<NodeType, string> = {
   input_logs: "Log Source",
   filter_logs: "Filter",
   combine_logs: "Combine",
-  classifier: "Classifier",
+  // One block to a person, in two modes (LlmMode below).
+  classifier: "Auditor LLM",
   run_python: "Run Python",
-  run_llm: "Run LLM",
+  run_llm: "Auditor LLM",
   final_report: "Report",
   records_report: "Records report",
 };
 
-/** Add a block of this kind, titled like the others ("Classifier", then "Classifier 2"). */
+/** Add a block of this kind, titled like the others ("Auditor LLM", then "Auditor LLM 2"). */
 export function addNode(plan: Plan, type: NodeType): { plan: Plan; id: string } {
   const id = freshId(plan, ID_BASE[type]);
-  const same = plan.nodes.filter((n) => n.type === type).length;
+  const same = plan.nodes.filter((n) => LABEL[n.type] === LABEL[type]).length;
   const { id: i, type: t, ...rest } = newNode(type, id);
   const node = { id: i, type: t, title: same ? `${LABEL[type]} ${same + 1}` : LABEL[type], ...rest } as PlanNode;
   return { plan: { ...plan, nodes: [...plan.nodes, node] }, id };
@@ -171,6 +181,73 @@ export function addCombine(plan: Plan, op: "and" | "or"): { plan: Plan; id: stri
 export function cannotAdd(plan: Plan, type: string): string | null {
   if ((type === "final_report" || type === "records_report") && plan.nodes.some(isReport)) return "A plan has one report";
   return null;
+}
+
+/**
+ * The Auditor LLM block's two modes. The plan file has no such block: "label" is a
+ * `classifier` node (the model answers each item with one of the plan's labels and a score)
+ * and "free" is a `run_llm` node (the plan's own prompt, an output the plan declares). Only
+ * a label-mode block gives a Report something to count.
+ */
+export type LlmMode = "label" | "free";
+export const llmMode = (n: PlanNode): LlmMode | null =>
+  n.type === "classifier" ? "label" : n.type === "run_llm" ? "free" : null;
+
+/**
+ * Put an Auditor LLM block in the other mode: the node changes type and keeps its id,
+ * title, model and what it reads; its question is carried over. Blocks that read it keep
+ * reading it (the output is named `results` in both modes), and the checks then say where
+ * the new output does not fit. `was` is the block as it stood the last time it was in
+ * that mode in this session, if any: its settings come back.
+ */
+export function setLlmMode(plan: Plan, id: string, mode: LlmMode, was?: PlanNode): OpResult {
+  const node = nodeById(plan).get(id);
+  if (!node || llmMode(node) === null) return { ok: false, message: "Not an Auditor LLM block" };
+  if (llmMode(node) === mode) return { ok: true, plan };
+  const head = { id: node.id, ...(node.title !== undefined ? { title: node.title } : {}) };
+  let next: PlanNode;
+  let from: string;
+  if (node.type === "classifier") {
+    from = "results";
+    const fresh = newNode("run_llm", id) as RunLlm;
+    const config: RunLlm["config"] =
+      was?.type === "run_llm"
+        ? { ...was.config, model: { ...was.config.model, id: node.config.model.id } }
+        : {
+            ...fresh.config,
+            model: { ...node.config.model },
+            // The box puts an item's text where the prompt names the input, and nowhere else.
+            user_prompt: `${node.config.instructions.trim()}\n\n{{items}}`.trim(),
+            output: { name: "results", type: "Items", fields: {} },
+          };
+    next = { ...head, type: "run_llm", inputs: { ...node.inputs }, config };
+  } else if (node.type === "run_llm") {
+    from = node.config.output.name;
+    // A label-mode block reads one list of items.
+    const items = Object.keys(node.inputs).find((k) => {
+      const t = inputType(plan, node, k);
+      return t === "LogRecords" || t === "Items";
+    });
+    const fresh = newNode("classifier", id) as Classifier;
+    const asked = node.config.user_prompt.replace(/\{\{\s*[a-z][a-z0-9_]*\s*\}\}/g, "").trim();
+    const config: Classifier["config"] =
+      was?.type === "classifier"
+        ? { ...was.config, model: { ...was.config.model, id: node.config.model.id } }
+        : { ...fresh.config, model: { ...node.config.model }, instructions: asked || fresh.config.instructions };
+    next = { ...head, type: "classifier", inputs: items ? { items: node.inputs[items] } : {}, config };
+  } else return { ok: false, message: "Not an Auditor LLM block" };
+  const to = outputPort(next)!.name;
+  return checked({
+    ...plan,
+    nodes: plan.nodes.map((n) =>
+      n.id === id
+        ? next
+        : ({
+            ...n,
+            inputs: Object.fromEntries(Object.entries(n.inputs).map(([k, r]) => [k, r === `${id}.${from}` ? `${id}.${to}` : r])),
+          } as PlanNode),
+    ),
+  });
 }
 
 export function deleteNodes(plan: Plan, ids: string[]): Plan {

@@ -1,8 +1,22 @@
 # ui/playground: the plan builder
 
 The editor for audit plans: a graph of blocks that can be edited as a graph or as YAML. The
-menu offers Log Source, Query, Classifier, LLM, AND, OR and Report; a plan that holds a Filter,
-a Code block or a Records report still loads and edits, they are only off the menu. Each card
+menu offers Log Source, Query, Auditor LLM, AND, OR and Report; a plan that holds a Filter,
+a Code block or a Records report still loads and edits, they are only off the menu.
+
+Three menu entries are not node types of the plan file, which is unchanged:
+
+- **Auditor LLM** is one block in two modes, chosen in its settings under Answer. "A label
+  and a score for each item" is a `classifier` node: the auditor LLM answers each item with
+  one of the plan's labels, and a Report can count the answers. "Free prompt" is a `run_llm`
+  node: the plan's own prompt and declared output. The menu adds the block in label mode. A
+  plan with a `classifier` or a `run_llm` node loads as an Auditor LLM block in that mode and
+  saves back the same node (`setLlmMode` in `src/plan/ops.ts` is the only thing that changes
+  one into the other).
+- **Query** is a `run_python` node whose code the builder writes (`src/plan/query.ts`).
+- **AND** and **OR** are one node type, `combine_logs`, by its `op`.
+
+Each card
 shows what the block reads and the type and shape of what it produces, so types can be checked
 across every connection. The same rules run in the box (`static/aiab/baked/plan_ir.py`): a plan that is
 valid here is a plan the box loads.
@@ -49,7 +63,7 @@ and the YAML are two projections of it:
 | `src/plan/lint.ts` | Problems in a valid plan (type mismatches, missing inputs, report fields that do not resolve). Shown, not blocking. |
 | `src/plan/yaml.ts` | IR ↔ YAML, with errors mapped to line numbers; export/import with a separate `layout:` section. |
 | `src/plan/graph.ts` | IR ↔ React Flow nodes and edges. Each input binding is one edge. |
-| `src/plan/ops.ts` | Graph and inspector edits: add, delete, connect (refuses cycles and type mismatches), rename. |
+| `src/plan/ops.ts` | Graph and inspector edits: add, delete, connect (refuses cycles and type mismatches), rename, and the Auditor LLM block's two modes. |
 | `src/plan/report.ts` | What a Final Report field may read: declared Value fields, or aggregates of classifications. |
 | `src/plan/released.ts` | What leaves the box: each report field with its type, its meaning in plain words and an example value. The agreement UI's pages show the same text (`ui/server/released.py`); `fixtures/released.json` holds the two to one wording. |
 | `src/plan/simulate.ts` | Deterministic mock run over synthetic logs. Nothing is executed. |

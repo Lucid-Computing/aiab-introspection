@@ -52,9 +52,10 @@ NODE_LABELS = {
     "input_logs": "Log Source",
     "filter_logs": "Filter",
     "combine_logs": "AND / OR",
-    "classifier": "Classifier",
+    # One block to a person, in two modes (ui/playground/src/plan/ops.ts, LlmMode).
+    "classifier": "Auditor LLM",
     "run_python": "Run Python",
-    "run_llm": "Run LLM",
+    "run_llm": "Auditor LLM",
     "final_report": "Report",
     "records_report": "Records report",
 }
@@ -938,7 +939,7 @@ def new_agreement(
     no history).
 
     The description is optional. From the template, a description given becomes the plan's
-    description and the Classifier's instructions; without one the baseline plan is kept
+    description and the Auditor LLM's question; without one the baseline plan is kept
     as it is. A copy keeps the plan as it was, with the new name. Returns (errors, id).
     """
     errors: list[str] = []
