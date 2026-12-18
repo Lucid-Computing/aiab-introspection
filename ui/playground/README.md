@@ -1,9 +1,10 @@
 # ui/playground: the plan builder
 
-The editor for audit plans: a graph of block types (Log Source, Filter, AND / OR, Classifier,
-Run Python, Run LLM, Final Report) that can be edited as a graph or as YAML. Each card shows what the
-block reads and the type and shape of what it produces, so types can be checked across every
-connection. The same rules run in the box (`static/aiab/baked/plan_ir.py`): a plan that is
+The editor for audit plans: a graph of blocks that can be edited as a graph or as YAML. The
+menu offers Log Source, Query, Classifier, LLM, AND, OR and Report; a plan that holds a Filter,
+a Code block or a Records report still loads and edits, they are only off the menu. Each card
+shows what the block reads and the type and shape of what it produces, so types can be checked
+across every connection. The same rules run in the box (`static/aiab/baked/plan_ir.py`): a plan that is
 valid here is a plan the box loads.
 
 Two modes, one bundle:
@@ -50,6 +51,7 @@ and the YAML are two projections of it:
 | `src/plan/graph.ts` | IR ↔ React Flow nodes and edges. Each input binding is one edge. |
 | `src/plan/ops.ts` | Graph and inspector edits: add, delete, connect (refuses cycles and type mismatches), rename. |
 | `src/plan/report.ts` | What a Final Report field may read: declared Value fields, or aggregates of classifications. |
+| `src/plan/released.ts` | What leaves the box: each report field with its type, its meaning in plain words and an example value. The agreement UI's pages show the same text (`ui/server/released.py`); `fixtures/released.json` holds the two to one wording. |
 | `src/plan/simulate.ts` | Deterministic mock run over synthetic logs. Nothing is executed. |
 | `src/plan/mockLogs.ts`, `samples.ts` | Synthetic log sources and the three example plans (written in the YAML DSL). |
 | `src/state/store.ts` | Editor state: the last valid plan, layout, the code text, persistence. |

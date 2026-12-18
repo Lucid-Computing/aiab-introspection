@@ -33,6 +33,7 @@ from aiab.baked.bundle import bundle_files, file_digest, load_bundle
 from aiab.baked.graph import select_records
 from aiab.baked.sealing import seal_record
 
+from server import released
 from server.config import STATIC_DIR, Settings
 
 RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
@@ -548,17 +549,6 @@ def list_runs(settings: Settings) -> list[dict]:
     return runs
 
 
-# What each fact of a Report (records_report) means, for the run page.
-METADATA_MEANING = {
-    "record_count": "records that reached the report",
-    "session_count": "sessions they belong to",
-    "agent_count": "agents (who sent them)",
-    "agent_ids": "the agents, at most 64",
-    "kind_counts": "records of each kind",
-    "first_ts": "earliest record",
-    "last_ts": "latest record",
-    "content_bytes": "bytes of text in all of them",
-}
 INCLUDED_KEYS = ("records_total", "records_included", "records")
 
 
@@ -574,16 +564,18 @@ def _shown(name: str, value: object) -> object:
 
 
 def result_view(settings: Settings, state: dict) -> dict:
-    """What the run page shows of the result: one row per released field with the plan's
-    own description of it (read from the frozen plan copy in the run folder), and a few
-    facts about the run. Empty rows when there is no verified, completed report. For a
-    Report that includes records, ``disclosed`` holds them and how many of how many."""
+    """What the run page shows of the result: one row per released field with what it means
+    (worked out from the frozen plan copy in the run folder, server/released.py) and the
+    plan's own description of it, and a few facts about the run. Empty rows when there is
+    no verified, completed report. For a Report that includes records, ``disclosed`` holds
+    them and how many of how many."""
     steps = {step["key"]: step for step in state["steps"]}
     out = state["outcome"]
     result = out.get("result") if out.get("verified") else None
     described: dict[str, str] = {}
+    meaning: dict[str, str] = {}
+    notes: list[str] = []
     records_report = False
-    min_count = 1
     try:
         plan = json.loads(
             (settings.runs_dir / state["id"] / "plan" / "plan.json").read_text(encoding="utf-8")
@@ -594,8 +586,9 @@ def result_view(settings: Settings, state: dict) -> dict:
                     described[f.get("name", "")] = f.get("description", "")
             elif node.get("type") == "records_report":
                 records_report = True
-                described.update(METADATA_MEANING)
-                min_count = node.get("config", {}).get("min_count") or 1
+        leaves = released.released(plan) or {"fields": [], "notes": []}
+        meaning = {f["name"]: f["meaning"] for f in leaves["fields"] if "problem" not in f}
+        notes = leaves["notes"]
     except (OSError, ValueError, AttributeError):
         pass
     items = list(result.items()) if isinstance(result, dict) else []
@@ -606,6 +599,7 @@ def result_view(settings: Settings, state: dict) -> dict:
         {
             "name": k,
             "value": _shown(k, v) if records_report else v,
+            "meaning": meaning.get(k, ""),
             "description": described.get(k, ""),
         }
         for k, v in items
@@ -632,7 +626,7 @@ def result_view(settings: Settings, state: dict) -> dict:
     return {
         "rows": rows,
         "disclosed": disclosed,
-        "min_count": min_count,
+        "notes": notes,
         "records": (steps.get("export", {}).get("output") or {}).get("records"),
         "seconds": seconds,
         "model": (manifest.get("model_binding") or {}).get("id"),
@@ -762,8 +756,8 @@ def sent_sessions(
 def run_counts(settings: Settings, state: dict) -> dict | None:
     """Sessions sent, dropped and classified for the run page. Sent and dropped come from
     what the UI sent (``sent_sessions``); what reaches the classifier is worked out from the
-    frozen plan when the classifier reads the Log Source directly. With a Filter, AND or OR
-    between them the box decides which records go on, so it is not worked out here.
+    frozen plan when the classifier reads the Log Source directly. With a Query, Filter, AND
+    or OR between them the box decides what goes on, so it is not worked out here.
     Classified comes only from fields of the verified report that count the classifier's
     items. Those are items, not sessions: a session longer than the classifier's window is
     several items. None for runs saved before runs recorded their sessions."""

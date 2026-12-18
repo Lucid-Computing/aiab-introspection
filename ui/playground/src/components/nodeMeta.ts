@@ -30,25 +30,25 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
     blurb: "A free model call with your own prompt, for a question the fixed audit cannot ask; its output shape is declared and checked.",
   },
   final_report: {
-    label: "Report (old)",
+    label: "Report",
     blurb: "Names the few numbers that leave the box and the rules that stop one person's session from being singled out.",
   },
   records_report: {
-    label: "Report",
+    label: "Records report",
     blurb: "Says how many records reached it, from how many sessions, of which kinds and when. Ticked, it also releases the records.",
   },
 };
 
 /**
- * A kind as a person sees it: the node types, plus Query format (a Code block the builder
- * writes, see plan/query.ts), and AND and OR (one node type, combine_logs, by its op).
+ * A kind as a person sees it: the node types, plus Query (a Code block the builder writes,
+ * see plan/query.ts), and AND and OR (one node type, combine_logs, by its op).
  */
 export type BlockKind = NodeType | "query" | "and" | "or";
 
 export const BLOCK_META: Record<BlockKind, { label: string; blurb: string }> = {
   ...NODE_META,
   query: {
-    label: "Query format",
+    label: "Query",
     blurb: "Decides what one model question covers.",
   },
   and: {

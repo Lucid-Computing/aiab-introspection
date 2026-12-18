@@ -1,0 +1,23 @@
+{# What leaves the box: each field of the report's result with its type, what it means and an
+   example value, then the result as JSON (server/released.py). `leaves` is view.leaves;
+   `unfolded` opens the fold. #}
+{% if leaves and leaves.fields %}
+<details class="info released"{% if unfolded %} open{% endif %}>
+  <summary>What leaves the box: {% for f in leaves.fields %}<span class="mono">{{ f.name }}</span>{{ ", " if not loop.last }}{% endfor %}</summary>
+  <div class="info-body">
+    <div class="released-scroll">
+    <table class="table">
+      <thead><tr><th>Field</th><th>Type</th><th>Meaning</th><th>Example</th></tr></thead>
+      <tbody>
+      {% for f in leaves.fields %}
+      <tr><td class="mono">{{ f.name }}</td><td class="mono">{{ f.type }}</td><td>{% if f.problem %}<span class="selected-label bad">{{ f.problem }}</span>{% else %}{{ f.meaning }}{% endif %}</td><td class="mono">{{ f.shown }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if leaves.notes %}<p class="text-muted">{{ leaves.notes | join(" ") }}</p>{% endif %}
+    <p class="text-muted">The result in the signed report, with example values:</p>
+    <pre class="cmd released-json">{{ leaves.json }}</pre>
+  </div>
+</details>
+{% endif %}

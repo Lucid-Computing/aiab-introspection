@@ -11,11 +11,14 @@ import { BLOCK_META, type BlockKind } from "./nodeMeta";
 /** dataTransfer type for a block kind dragged from the rail onto the diagram. */
 export const BLOCK_DRAG = "application/x-aiab-block";
 
-/** The kinds shown at the top of the rail, in the order a plan usually runs them. */
-export const MAIN: BlockKind[] = ["input_logs", "filter_logs", "and", "or", "records_report"];
+/** The kinds on the rail, in the order a plan usually runs them. */
+export const MAIN: BlockKind[] = ["input_logs", "query", "classifier", "run_llm", "and", "or", "final_report"];
 
-/** The kinds kept under the collapsed "Deprecated" section at the bottom of the rail. */
-export const DEPRECATED: BlockKind[] = ["query", "classifier", "run_llm", "run_python", "final_report"];
+/**
+ * Kinds a person may still add but the rail does not show first. Empty: Filter, Code and the
+ * Records report left the rail (a plan that holds one still loads and edits as before).
+ */
+export const DEPRECATED: BlockKind[] = [];
 
 /** Every kind a person adds by hand: the diagram accepts a drop of any of these. */
 export const OFFERED: BlockKind[] = [...MAIN, ...DEPRECATED];
@@ -82,11 +85,7 @@ export default function NewBlock({
 
   return (
     <div className="newblock" role="toolbar" aria-label="Add a block">
-      {MAIN.map(item)}
-      <details className="newblock-more">
-        <summary>Deprecated</summary>
-        <div className="newblock-more-items">{DEPRECATED.map(item)}</div>
-      </details>
+      {OFFERED.map(item)}
     </div>
   );
 }

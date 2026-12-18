@@ -6,6 +6,7 @@ import { CLASSIFICATION_PATHS, classifierLabels, fieldPath, reportSource } from 
 import { blockPython, narrowing, planPython } from "../plan/python";
 import { isQuery, parseQuery, type Query, queryCode } from "../plan/query";
 import { type Ticked, allTicked, fits, pageCount, pageOf, sizeText, toggleMany, toggleOne, total } from "../plan/sessionPick";
+import { pathMeaning, released } from "../plan/released";
 import { describeNode } from "../plan/shape";
 import { outputSpec } from "../plan/spec";
 import {
@@ -14,6 +15,7 @@ import {
   type FieldType,
   type FinalReport,
   type InputLogs,
+  isReport,
   type Issue,
   MAX_CONTENT_CHARS,
   MAX_INCLUDED,
@@ -103,7 +105,7 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
       {node.type === "final_report" && <ReportForm plan={plan} node={node} set={set} />}
       {node.type === "records_report" && <RecordsReportForm plan={plan} node={node} set={set} op={op} />}
 
-      <IoLine plan={plan} node={node} side="out" />
+      {isReport(node) ? <LeavesBox plan={plan} /> : <IoLine plan={plan} node={node} side="out" />}
       <details className="f">
         <summary className="f-label">Python</summary>
         <span className="f-hint">
@@ -173,6 +175,57 @@ function IoLine({ plan, node, side }: { plan: Plan; node: PlanNode; side: "in" |
         <span className="is-unbound">no fields declared yet</span>
       )}
       {node.type === "classifier" && <span>A report can read count, any and proportion per label.</span>}
+    </div>
+  );
+}
+
+/**
+ * What leaves the box, at the bottom of a report's pane: each field of the result with its
+ * type, what it means and an example value, then the result as the JSON the signed report
+ * carries. It follows the plan as it changes.
+ */
+function LeavesBox({ plan }: { plan: Plan }) {
+  const r = released(plan);
+  if (!r) return null;
+  const cell = (x: unknown) => (x !== null && typeof x === "object" ? "below" : JSON.stringify(x));
+  return (
+    <div className="insp-io">
+      <span className="insp-io-k">What leaves the box</span>
+      {r.fields.length ? (
+        <table className="insp-spec leaves">
+          <thead>
+            <tr>
+              <th>field</th>
+              <th>type</th>
+              <th>meaning</th>
+              <th>example</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.fields.map((f) => (
+              <tr key={f.name}>
+                <td className="mono">{f.name}</td>
+                <td className="mono">{f.type}</td>
+                <td className={f.problem ? "danger" : undefined}>{f.problem ?? f.meaning}</td>
+                <td className="mono">{f.problem ? "" : cell(f.example)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <span className="is-unbound">nothing yet: the report has no fields</span>
+      )}
+      {r.notes.map((n) => (
+        <span key={n} className="leaves-note">
+          {n}
+        </span>
+      ))}
+      {r.fields.length > 0 && (
+        <>
+          <span className="leaves-note">The result in the signed report, with example values:</span>
+          <pre className="insp-py">{JSON.stringify(r.example, null, 2)}</pre>
+        </>
+      )}
     </div>
   );
 }
@@ -261,7 +314,7 @@ function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }
     );
   const label = (id: string) => plan.nodes.find((n) => n.id === id)?.title || id;
   const names = Object.keys(node.inputs);
-  // A Query format block reads one block; Code and LLM blocks may read several, each
+  // A Query block reads one block; Code and LLM blocks may read several, each
   // under the name their code or prompt uses.
   const single = isQuery(node);
   const named = !single && names.length > 0;
@@ -360,7 +413,7 @@ function InputLogsForm({ node, set }: { node: InputLogs; set: (n: PlanNode) => v
   );
 }
 
-/** A Query format block: its two settings rewrite the block's code. */
+/** A Query block: its two settings rewrite the block's code. */
 function QueryForm({ node, query, set }: { node: RunPython; query: Query; set: (n: PlanNode) => void }) {
   const put = (patch: Partial<Query>) =>
     set({ ...node, config: { ...node.config, code: queryCode({ ...query, ...patch }) } });
@@ -567,7 +620,7 @@ function ClassifierForm({
 }: {
   node: Classifier;
   set: (n: PlanNode) => void;
-  /** The input is already Items (a Query format block or another Items output): group_by and window are unused. */
+  /** The input is already Items (a Query block or another Items output): group_by and window are unused. */
   fromItems: boolean;
 }) {
   const c = node.config;
@@ -576,7 +629,7 @@ function ClassifierForm({
     <>
       {!fromItems && (
       <div className="f">
-        <span className="f-label">Query format</span>
+        <span className="f-label">Query</span>
         <div className="row2">
           <label className="f-hint">
             one question per
@@ -840,6 +893,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
   const c = node.config;
   const cfg = (patch: Partial<FinalReport["config"]>) => set({ ...node, config: { ...c, ...patch } });
   const paths = reportPaths(plan, node);
+  const src = reportSource(plan, node);
   const typeOf = (p: string) => paths.find((x) => x.path === p)?.type;
   return (
     <>
@@ -849,7 +903,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
           <thead>
             <tr>
               <th>name</th>
-              <th>from</th>
+              <th>what it says</th>
               <th>type</th>
               <th />
             </tr>
@@ -880,7 +934,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
                       )}
                       {paths.map((p) => (
                         <option key={p.path} value={p.path}>
-                          {p.path}
+                          {pathMeaning(src, p.path)}
                         </option>
                       ))}
                     </Select>

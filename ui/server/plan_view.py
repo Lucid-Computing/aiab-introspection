@@ -31,6 +31,7 @@ from aiab.baked.bundle import (
 from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
+from server import released
 from server.config import Settings
 
 PARTIES: tuple[str, ...] = ("lab", "auditor")
@@ -54,8 +55,8 @@ NODE_LABELS = {
     "classifier": "Classifier",
     "run_python": "Run Python",
     "run_llm": "Run LLM",
-    "final_report": "Report (old)",
-    "records_report": "Report",
+    "final_report": "Report",
+    "records_report": "Records report",
 }
 RECORD_FIELD_NAMES = {
     "id": "record id",
@@ -106,6 +107,11 @@ class PlanView:
     @property
     def discloses(self) -> str | None:
         return discloses_records(self.plan)
+
+    @property
+    def leaves(self) -> dict | None:
+        """What leaves the box, for the plan and Sign pages (server/released.py)."""
+        return released.for_page(self.plan)
 
 
 def discloses_records(plan: Any) -> str | None:
@@ -932,7 +938,7 @@ def new_agreement(
     no history).
 
     The description is optional. From the template, a description given becomes the plan's
-    description and the Filter's yes/no question; without one the baseline plan is kept
+    description and the Classifier's instructions; without one the baseline plan is kept
     as it is. A copy keeps the plan as it was, with the new name. Returns (errors, id).
     """
     errors: list[str] = []
@@ -966,8 +972,8 @@ def new_agreement(
     plan["title"] = problem.splitlines()[0][:120] if problem else plan_id
     if origin is None and problem:
         for node in plan["nodes"]:
-            if node["type"] == "filter_logs" and node["config"].get("mode") == "llm":
-                node["config"]["llm"]["question"] = problem
+            if node["type"] == "classifier":
+                node["config"]["instructions"] = problem
     path.write_bytes(canonical(plan) + b"\n")
     history = target / HISTORY_FILE
     if history.is_file():
