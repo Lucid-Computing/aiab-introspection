@@ -446,7 +446,7 @@ function LlmForm({ node, config: c, set }: { node: FilterLogs; config: FilterLlm
       <details className="f">
         <summary className="f-label">More settings</summary>
         <div className="insp-more">
-          <ModelField id={l.model.id} onChange={(id) => put({ model: { ...l.model, id } })} />
+          <ModelField id={l.model.id} model={l.model} onChange={(id) => put({ model: { ...l.model, id } })} />
           <label className="f">
             <span className="f-label">Yes examples</span>
             <LinesInput value={l.yes_examples} onChange={(yes_examples) => put({ yes_examples })} />

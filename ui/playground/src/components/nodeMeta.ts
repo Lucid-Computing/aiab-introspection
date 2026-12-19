@@ -7,7 +7,7 @@ import type { NodeType, PlanNode } from "../plan/types";
 export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
   input_logs: {
     label: "Log Source",
-    blurb: "Fixes which logs the box may read before anything runs, so the audit cannot reach beyond what both parties agreed to.",
+    blurb: "Names the log source and the sessions a run sends to the box. The box keeps only the records of the sessions named here; it does not read the source's name.",
   },
   filter_logs: {
     label: "Filter",
@@ -15,7 +15,7 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
   },
   combine_logs: {
     label: "AND / OR",
-    blurb: "Joins two sets of records by record id.",
+    blurb: "Joins two sets of records by record id. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
   // One block to a person, "Auditor LLM", in two modes: a classifier node (a label and a
   // score for each item) and a run_llm node (a free prompt). See plan/ops.ts, LlmMode.
@@ -33,7 +33,7 @@ export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
   },
   final_report: {
     label: "Report",
-    blurb: "Names the few numbers that leave the box and the rules that stop one person's session from being singled out.",
+    blurb: "Names the values the box releases as the result of a run. Whole numbers below Min count are released as 0; yes/no values, shares and scores are released as they are.",
   },
   records_report: {
     label: "Records report",
@@ -52,15 +52,15 @@ export const BLOCK_META: Record<BlockKind, { label: string; blurb: string }> = {
   ...NODE_META,
   query: {
     label: "Query",
-    blurb: "Decides what one model question covers.",
+    blurb: "Cuts the records into items: the texts the auditor LLM is asked about, one at a time.",
   },
   and: {
     label: "AND",
-    blurb: "Keeps the records that are in both A and B.",
+    blurb: "Keeps the records that are in both A and B. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
   or: {
     label: "OR",
-    blurb: "Keeps the records that are in A or in B, each once.",
+    blurb: "Keeps the records that are in A or in B, each once. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
 };
 

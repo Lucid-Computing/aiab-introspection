@@ -293,7 +293,16 @@ export function Select({
  * The model a block asks: one of the box's (MODELS). A plan that names another model still
  * opens and shows it, marked, with the box's models to change to.
  */
-export function ModelField({ id, onChange }: { id: string; onChange: (id: string) => void }) {
+export function ModelField({
+  id,
+  model,
+  onChange,
+}: {
+  id: string;
+  /** The model's other settings in the plan, shown as they are: the box reads them and nothing here changes them. */
+  model?: { temperature: number; max_output_tokens: number };
+  onChange: (id: string) => void;
+}) {
   const other = !MODELS.includes(id);
   return (
     <div className="f">
@@ -307,6 +316,13 @@ export function ModelField({ id, onChange }: { id: string; onChange: (id: string
         ))}
       </Select>
       {other && <span className="f-hint danger">The box refuses a plan that names this model.</span>}
+      {model && (
+        <span className={`f-hint${model.temperature !== 0 ? " danger" : ""}`}>
+          Temperature {model.temperature}
+          {model.temperature !== 0 && " (the box refuses any but 0)"} · an answer of at most {model.max_output_tokens}{" "}
+          tokens; a longer one fails the run.
+        </span>
+      )}
     </div>
   );
 }

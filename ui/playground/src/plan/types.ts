@@ -167,7 +167,7 @@ export const ClassifierNode = z.strictObject({
         z.strictObject({
           name: ident,
           description: z.string().default(""),
-          /** Counts as a finding in reports (e.g. `any.<label>`). */
+          /** A label the audit looks for: it names the prompt's examples and wins when a long text is asked in pieces. Reports read labels by name, not by this. */
           flag: z.boolean().default(false),
         }),
       )

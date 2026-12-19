@@ -5,6 +5,7 @@
 import { accepts, INPUT_RULES, inputType, nodeById, outputPort, splitRef } from "./ports";
 import {
   type Classifier,
+  RECORD_KINDS,
   isReport,
   type MetadataField,
   type NodeType,
@@ -365,4 +366,27 @@ export function renameInput(plan: Plan, id: string, from: string, to: string): O
 function checked(plan: Plan): OpResult {
   const r = validatePlan(plan);
   return r.ok ? { ok: true, plan: r.plan } : { ok: false, message: r.issues[0].message };
+}
+
+/**
+ * The filters a Log Source still carries from before its pane was simplified. The box
+ * applies agents, record kinds and keywords as written (graph.py, select_records). A time
+ * window is different: the box checks it only when the plan gives a start, an end and at
+ * least one agent (plan_ir.py, check_plan: input_scope), and then refuses a run whose
+ * records fall outside; otherwise it is not used.
+ */
+export function narrowing(node: PlanNode): string[] {
+  if (node.type !== "input_logs") return [];
+  const c = node.config;
+  const out: string[] = [];
+  if (c.input_scope.agents.length) out.push("agents");
+  if (c.input_scope.window_start || c.input_scope.window_end)
+    out.push(
+      c.input_scope.window_start && c.input_scope.window_end && c.input_scope.agents.length
+        ? "a time window"
+        : "a time window (the box does not use it: it needs a start, an end and an agent)",
+    );
+  if (c.filter.kinds.length !== RECORD_KINDS.length) out.push("record kinds");
+  if (c.filter.keywords.length) out.push("keywords");
+  return out;
 }
