@@ -1,9 +1,7 @@
-import { type Dispatch, useMemo } from "react";
-import { blockPython, planPython } from "../plan/python";
+import type { Dispatch } from "react";
+import { planToJson } from "../plan/json";
 import type { Issue } from "../plan/types";
-import { topoOrder } from "../plan/validate";
 import type { Action, State } from "../state/store";
-import { BLOCK_META, kindOf } from "./nodeMeta";
 
 interface Props {
   state: State;
@@ -13,44 +11,25 @@ interface Props {
 }
 
 /**
- * The plan as Python, read only: the wrapper (what connects to what) on top, then one fold
- * per block with its file, in the order the box runs them. The selected block's fold is open.
+ * The plan file, read only: plan.json as it is saved, the file both parties sign and the box
+ * reads. The box runs no other description of the plan; a Code or Query block's Python is
+ * the `code` text of its block here.
  */
 export default function CodePane({ state, dispatch, lint }: Props) {
-  const { plan, selected } = state;
-  const blocks = useMemo(() => {
-    let order: string[];
-    try {
-      order = topoOrder(plan);
-    } catch {
-      order = plan.nodes.map((n) => n.id);
-    }
-    return order.flatMap((id) => {
-      const node = plan.nodes.find((n) => n.id === id);
-      return node ? [{ node, text: blockPython(plan, node) }] : [];
-    });
-  }, [plan]);
-
   return (
     <div className="code">
       <div className="code-bar">
-        <span className="code-title">The plan as Python</span>
+        <span className="code-title">The plan file</span>
         <span className="code-state">read only</span>
       </div>
       <div className="code-files">
         <div className="f">
-          <span className="f-label">plan.py</span>
-          <span className="f-hint">What connects to what.</span>
-          <pre className="insp-py">{planPython(plan)}</pre>
+          <span className="f-label">plan.json</span>
+          <span className="f-hint">
+            The file both parties sign and the box reads. Line breaks are added here for reading.
+          </span>
+          <pre className="insp-py">{planToJson(state.plan)}</pre>
         </div>
-        {blocks.map(({ node, text }) => (
-          <details key={node.id} className="f" open={node.id === selected}>
-            <summary className="f-label">
-              blocks/{node.id}.py <span className="muted">· {BLOCK_META[kindOf(node)].label}</span>
-            </summary>
-            <pre className="insp-py">{text}</pre>
-          </details>
-        ))}
       </div>
       {lint.length > 0 && (
         <ul className="code-issues">

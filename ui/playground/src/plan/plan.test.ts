@@ -9,13 +9,14 @@ import {
   deleteNodes,
   llmMode,
   MODELS,
+  narrowing,
   renameInput,
   renameNode,
   renameOutput,
   setLlmMode,
   setModels,
+  updateNode,
 } from "./ops";
-import { blockPython } from "./python";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
 import deployedPlan from "../../../../plan/plan.json";
@@ -25,7 +26,8 @@ import releasedCases from "./fixtures/released.json";
 import { BLOCK_META, kindOf } from "../components/nodeMeta";
 import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
-import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
+import { exportJson, jsonToPlan, linesOf, nodeToJson, planToJson } from "./json";
+import { outputSpec } from "./spec";
 
 // Two plans that live outside this folder. They are read when the tests run, not imported:
 // the site's image build type-checks this folder without the rest of ui/ (ui/Dockerfile).
@@ -562,10 +564,11 @@ describe("Query block (a Run Python node the builder writes)", () => {
     // The plan file is unchanged in format: it survives the JSON round trip as a Run Python node.
     const back = mustParse(planToJson(r2.plan));
     expect(parseQuery(back.nodes.find((n) => n.id === id)!)).toEqual({ per: "session", window: 8 });
-    const py = blockPython(r2.plan, r2.plan.nodes.find((n) => n.id === id)!);
-    expect(py).toContain(`INPUT = {\n    "${logs}": "LogRecords",\n}`);
-    expect(py).toContain('"type": "Items"');
-    expect(py).toContain("# query-format per=session window=8\n");
+    // The pane shows the block as the plan file holds it: the code the box runs is in it.
+    const shown = JSON.parse(nodeToJson(back.nodes.find((n) => n.id === id)!));
+    expect(shown.inputs).toEqual({ [logs]: `${logs}.records` });
+    expect(shown.config.output.type).toBe("Items");
+    expect(shown.config.code).toBe(queryCode({ per: "session", window: 8 }));
   });
 
   it("lint says so when the code no longer matches its settings", () => {
@@ -577,26 +580,87 @@ describe("Query block (a Run Python node the builder writes)", () => {
   });
 });
 
-describe("the wrapper as Python", () => {
-  it("shows only what connects to what", async () => {
-    const { planPython } = await import("./python");
-    const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
-    let plan = addNode(validatePlanOrThrow(base), "input_logs").plan;
-    const cls = addNode(plan, "classifier");
-    plan = cls.plan;
-    const rep = addNode(plan, "final_report");
-    plan = rep.plan;
-    const ids = plan.nodes.map((n) => n.id);
-    const c1 = connect(plan, { source: ids[0], target: ids[1], targetHandle: "items" });
-    if (!c1.ok) throw new Error(c1.message);
-    const c2 = connect(c1.plan, { source: ids[1], target: ids[2], targetHandle: "result" });
-    if (!c2.ok) throw new Error(c2.message);
-    const text = planPython(c2.plan);
-    expect(text).toContain(`from blocks import ${ids.join(", ")}`);
-    expect(text).toContain(`records = ${ids[0]}()`);
-    expect(text).toContain(`results = ${ids[1]}(items=records)`);
-    expect(text).toContain(`${ids[2]}(result=results)`);
-    expect(text).not.toContain("SETTINGS");
+describe("what the builder says about the box", () => {
+  const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
+  const load = (raw: unknown): Plan => {
+    const r = validatePlan(raw);
+    if (!r.ok) throw new Error(r.issues[0].message);
+    return r.plan;
+  };
+
+  it("the block in the plan file is the node, keys sorted, nothing added", () => {
+    const plan = load(startingPlan);
+    for (const n of plan.nodes) {
+      const text = nodeToJson(n);
+      expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(n)));
+      expect(planToJson(plan)).toContain(text.replace(/^/gm, "    "));
+    }
+  });
+
+  it("abstain is among a label block's answers only with a threshold, as in the box", () => {
+    const plan = load(startingPlan);
+    const c = plan.nodes.find((n) => n.type === "classifier")!;
+    if (c.type !== "classifier") throw new Error("expected a classifier");
+    const label = (n: Plan["nodes"][number]) => outputSpec(n).fields.find((f) => f.name === "label")!.type;
+    expect(label(c)).toBe("positive | negative | abstain");
+    const { threshold: _none, ...rest } = c.config;
+    expect(label({ ...c, config: rest })).toBe("positive | negative");
+  });
+
+  it("the next block is given the score and the record ids only when the plan says so", () => {
+    const plan = load(startingPlan);
+    const c = plan.nodes.find((n) => n.type === "classifier")!;
+    if (c.type !== "classifier") throw new Error("expected a classifier");
+    const names = (n: Plan["nodes"][number]) => outputSpec(n).fields.map((f) => f.name);
+    expect(names(c)).toEqual(["item_id", "label", "score", "evidence_ids"]);
+    expect(names({ ...c, config: { ...c.config, output_contract: { score: false, evidence_ids: false } } })).toEqual([
+      "item_id",
+      "label",
+    ]);
+  });
+
+  it("a record has the fields the box gives plan code, with its place in the log", () => {
+    const logs = load(startingPlan).nodes.find((n) => n.type === "input_logs")!;
+    expect(outputSpec(logs).fields.map((f) => f.name)).toEqual([
+      "id",
+      "stream",
+      "batch",
+      "offset",
+      "agent_id",
+      "session_id",
+      "ts",
+      "kind",
+      "content",
+    ]);
+  });
+
+  it("warns when a free prompt does not name an input, which the box would then never send", () => {
+    let plan = addNode(addNode(validatePlanOrThrow(base), "input_logs").plan, "run_llm").plan;
+    const [logs, llm] = plan.nodes.map((n) => n.id);
+    const c = connect(plan, { source: logs, target: llm, targetHandle: "__new__" });
+    if (!c.ok) throw new Error(c.message);
+    plan = c.plan;
+    const name = Object.keys(plan.nodes[1].inputs)[0];
+    const unsent = (p: Plan) => lintPlan(p).filter((i) => /is never sent it/.test(i.message));
+    expect(unsent(plan).map((i) => [i.severity, i.nodeId])).toEqual([["warning", llm]]);
+    const named = updateNode(plan, llm, (n) =>
+      n.type === "run_llm" ? { ...n, config: { ...n.config, user_prompt: `Read this: {{${name}}}` } } : n,
+    );
+    expect(unsent(named)).toEqual([]);
+  });
+
+  it("a time window on an old Log Source is said to be unused unless the box would check it", () => {
+    const logs = load(startingPlan).nodes.find((n) => n.type === "input_logs")!;
+    if (logs.type !== "input_logs") throw new Error("expected a Log Source");
+    const scoped = (input_scope: typeof logs.config.input_scope) => narrowing({ ...logs, config: { ...logs.config, input_scope } });
+    expect(narrowing(logs)).toEqual([]);
+    expect(scoped({ agents: [], window_start: "2026-01-01T00:00:00Z", window_end: "2026-02-01T00:00:00Z" })[0]).toMatch(
+      /the box does not use it/,
+    );
+    expect(scoped({ agents: ["a"], window_start: "2026-01-01T00:00:00Z", window_end: "2026-02-01T00:00:00Z" })).toEqual([
+      "agents",
+      "a time window",
+    ]);
   });
 });
 

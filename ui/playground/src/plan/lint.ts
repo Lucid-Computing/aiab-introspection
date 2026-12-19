@@ -1,4 +1,5 @@
 /** Problems in a well-formed plan. Shown on nodes and in the issue list; never blocking edits. */
+import { unsentInputs } from "./prompt";
 import { ruleIssue, ruleUnfinished } from "./filter";
 import { LOG_SOURCES } from "./mockLogs";
 import { MODELS } from "./ops";
@@ -158,6 +159,14 @@ export function lintPlan(plan: Plan): Issue[] {
           for (const m of n.config.user_prompt.matchAll(/\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g))
             if (!ins.includes(m[1]))
               err(n.id, at(i, "config", "user_prompt"), `${n.id}: prompt uses {{${m[1]}}}, which is not an input`);
+          // The box fills in {{name}} and nothing else (graph.py, render): an input the
+          // prompt does not name never reaches the model. The box accepts such a plan.
+          for (const name of unsentInputs(n))
+            warn(
+              n.id,
+              at(i, "config", "user_prompt"),
+              `${n.id}: the user prompt does not name {{${name}}}, so the auditor LLM is never sent it`,
+            );
           if (out.type !== "Items" && out.type !== "Value")
             err(
               n.id,
