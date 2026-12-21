@@ -25,6 +25,11 @@ export function planToJson(plan: Plan): string {
   return `${JSON.stringify(sorted(plan), null, 2)}\n`;
 }
 
+/** One block as plan.json holds it: every setting the box reads, keys sorted as in the file. */
+export function nodeToJson(node: Plan["nodes"][number]): string {
+  return JSON.stringify(sorted(node), null, 2);
+}
+
 export type JsonResult = { ok: true; plan: Plan; layout?: Layout } | { ok: false; issues: Issue[] };
 
 /**

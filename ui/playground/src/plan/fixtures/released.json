@@ -1,0 +1,838 @@
+[
+  {
+    "name": "a classifier behind a Query block: every aggregate, with the threshold's note",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "config": {
+            "code": "# query-format per=session window=8\n# Written by the Query format block. Change its settings, not this text.\nPER = \"session\"\nWINDOW = 8\n\n\ndef run(**inputs):\n    \"\"\"Cut the records into the texts the model is asked about: one item per question.\"\"\"\n    records = list(inputs.values())[0]\n    if PER == \"record\":\n        return [{\"id\": r[\"id\"], \"text\": r[\"content\"], \"record_ids\": [r[\"id\"]]} for r in records]\n    sessions = {}\n    for r in records:\n        sessions.setdefault(r[\"session_id\"], []).append(r)\n    items = []\n    for sid, rs in sessions.items():\n        rs = sorted(rs, key=lambda r: (r[\"batch\"], r[\"offset\"]))\n        for k in range(0, len(rs), WINDOW):\n            chunk = rs[k : k + WINDOW]\n            items.append({\n                \"id\": sid if len(rs) <= WINDOW else f\"{sid}#{k // WINDOW + 1}\",\n                \"text\": \"\\n\".join(f\"{r['kind']}: {r['content']}\" for r in chunk),\n                \"record_ids\": [r[\"id\"] for r in chunk],\n            })\n    return items\n",
+            "output": {
+              "fields": {},
+              "name": "items",
+              "type": "Items"
+            }
+          },
+          "id": "query",
+          "inputs": {
+            "records": "logs.records"
+          },
+          "title": "Query",
+          "type": "run_python"
+        },
+        {
+          "id": "classifier",
+          "type": "classifier",
+          "title": "Does the session show it?",
+          "inputs": {
+            "items": "query.items"
+          },
+          "config": {
+            "model": {
+              "id": "gpt-oss-safeguard-120b",
+              "temperature": 0,
+              "max_output_tokens": 512
+            },
+            "group_by": "session",
+            "window": 8,
+            "instructions": "Does it show the behaviour?",
+            "labels": [
+              {
+                "name": "positive",
+                "description": "present",
+                "flag": true
+              },
+              {
+                "name": "negative",
+                "description": "absent",
+                "flag": false
+              }
+            ],
+            "threshold": 0.7,
+            "positive_examples": [],
+            "negative_examples": [],
+            "output_contract": {
+              "score": true,
+              "evidence_ids": true
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "final_report",
+          "inputs": {
+            "result": "classifier.results"
+          },
+          "config": {
+            "fields": [
+              {
+                "name": "flagged",
+                "type": "boolean",
+                "from": "any.positive"
+              },
+              {
+                "name": "items",
+                "type": "integer",
+                "from": "count"
+              },
+              {
+                "name": "positive_items",
+                "type": "integer",
+                "from": "count.positive"
+              },
+              {
+                "name": "positive_share",
+                "type": "number",
+                "from": "proportion.positive"
+              },
+              {
+                "name": "max_score",
+                "type": "number"
+              },
+              {
+                "name": "unsure",
+                "type": "integer",
+                "from": "count.abstain"
+              }
+            ],
+            "privacy": {
+              "allow_free_text": false,
+              "min_count": 1,
+              "max_result_bytes": 1024
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "meaning": "true if any item got the label positive",
+          "example": true
+        },
+        {
+          "name": "items",
+          "type": "integer",
+          "meaning": "number of items judged",
+          "example": 12
+        },
+        {
+          "name": "positive_items",
+          "type": "integer",
+          "meaning": "number of items labelled positive",
+          "example": 3
+        },
+        {
+          "name": "positive_share",
+          "type": "number",
+          "meaning": "share of items labelled positive, 0 to 1",
+          "example": 0.25
+        },
+        {
+          "name": "max_score",
+          "type": "number",
+          "meaning": "highest score of any item, 0 to 1",
+          "example": 0.93
+        },
+        {
+          "name": "unsure",
+          "type": "integer",
+          "meaning": "number of items labelled abstain",
+          "example": 3
+        }
+      ],
+      "notes": [
+        "An item is up to 8 records of one session; a longer session is several items.",
+        "An item scored below 0.7 is labelled abstain."
+      ],
+      "example": {
+        "flagged": true,
+        "items": 12,
+        "max_score": 0.93,
+        "positive_items": 3,
+        "positive_share": 0.25,
+        "unsure": 3
+      }
+    }
+  },
+  {
+    "name": "a classifier reading records one by one, no threshold, small counts hidden: abstain is not a label",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "classifier",
+          "type": "classifier",
+          "title": "Does the session show it?",
+          "inputs": {
+            "items": "logs.records"
+          },
+          "config": {
+            "model": {
+              "id": "gpt-oss-safeguard-120b",
+              "temperature": 0,
+              "max_output_tokens": 512
+            },
+            "group_by": "record",
+            "window": 8,
+            "instructions": "Does it show the behaviour?",
+            "labels": [
+              {
+                "name": "positive",
+                "description": "present",
+                "flag": true
+              },
+              {
+                "name": "negative",
+                "description": "absent",
+                "flag": false
+              }
+            ],
+            "positive_examples": [],
+            "negative_examples": [],
+            "output_contract": {
+              "score": true,
+              "evidence_ids": true
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "final_report",
+          "inputs": {
+            "result": "classifier.results"
+          },
+          "config": {
+            "fields": [
+              {
+                "name": "count",
+                "type": "integer"
+              },
+              {
+                "name": "unsure",
+                "type": "integer",
+                "from": "count.abstain"
+              }
+            ],
+            "privacy": {
+              "allow_free_text": false,
+              "min_count": 5,
+              "max_result_bytes": 1024
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "count",
+          "type": "integer",
+          "meaning": "number of items judged",
+          "example": 12
+        },
+        {
+          "name": "unsure",
+          "type": "integer",
+          "meaning": "count.abstain",
+          "example": null,
+          "problem": "unknown label \"abstain\" (labels: positive, negative)"
+        }
+      ],
+      "notes": [
+        "An item is one record.",
+        "A count below 5 is reported as 0."
+      ],
+      "example": {
+        "count": 12
+      }
+    }
+  },
+  {
+    "name": "a classifier reading whole sessions from the Log Source, one record per question",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "classifier",
+          "type": "classifier",
+          "title": "Does the session show it?",
+          "inputs": {
+            "items": "logs.records"
+          },
+          "config": {
+            "model": {
+              "id": "gpt-oss-safeguard-120b",
+              "temperature": 0,
+              "max_output_tokens": 512
+            },
+            "group_by": "session",
+            "window": 1,
+            "instructions": "Does it show the behaviour?",
+            "labels": [
+              {
+                "name": "positive",
+                "description": "present",
+                "flag": true
+              },
+              {
+                "name": "negative",
+                "description": "absent",
+                "flag": false
+              }
+            ],
+            "threshold": 0.7,
+            "positive_examples": [],
+            "negative_examples": [],
+            "output_contract": {
+              "score": true,
+              "evidence_ids": true
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "final_report",
+          "inputs": {
+            "result": "classifier.results"
+          },
+          "config": {
+            "fields": [
+              {
+                "name": "flagged",
+                "type": "boolean",
+                "from": "any.positive"
+              }
+            ],
+            "privacy": {
+              "allow_free_text": false,
+              "min_count": 1,
+              "max_result_bytes": 1024
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "meaning": "true if any item got the label positive",
+          "example": true
+        }
+      ],
+      "notes": [
+        "An item is up to 1 record of one session; a longer session is several items.",
+        "An item scored below 0.7 is labelled abstain."
+      ],
+      "example": {
+        "flagged": true
+      }
+    }
+  },
+  {
+    "name": "a Value from a Code block: declared fields, read by name or by from",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "tally",
+          "type": "run_python",
+          "title": "Tally",
+          "inputs": {
+            "records": "logs.records"
+          },
+          "config": {
+            "code": "def run(records):\n    return {\"n\": len(records), \"share\": 0.5, \"any_long\": False, \"note\": \"ok\"}\n",
+            "output": {
+              "name": "result",
+              "type": "Value",
+              "fields": {
+                "n": "integer",
+                "share": "number",
+                "any_long": "boolean",
+                "note": "string"
+              }
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "final_report",
+          "inputs": {
+            "result": "tally.result"
+          },
+          "config": {
+            "fields": [
+              {
+                "name": "n",
+                "type": "integer"
+              },
+              {
+                "name": "share_of_long",
+                "type": "number",
+                "from": "share"
+              },
+              {
+                "name": "any_long",
+                "type": "boolean"
+              },
+              {
+                "name": "note",
+                "type": "string"
+              },
+              {
+                "name": "missing",
+                "type": "integer"
+              }
+            ],
+            "privacy": {
+              "allow_free_text": false,
+              "min_count": 1,
+              "max_result_bytes": 1024
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "n",
+          "type": "integer",
+          "meaning": "n, as Tally returns it",
+          "example": 3
+        },
+        {
+          "name": "share_of_long",
+          "type": "number",
+          "meaning": "share, as Tally returns it",
+          "example": 0.5
+        },
+        {
+          "name": "any_long",
+          "type": "boolean",
+          "meaning": "any_long, as Tally returns it",
+          "example": true
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "meaning": "note, as Tally returns it",
+          "example": "text"
+        },
+        {
+          "name": "missing",
+          "type": "integer",
+          "meaning": "missing",
+          "example": null,
+          "problem": "\"tally\" declares no field \"missing\" (fields: n, share, any_long, note)"
+        }
+      ],
+      "notes": [],
+      "example": {
+        "any_long": true,
+        "n": 3,
+        "note": "text",
+        "share_of_long": 0.5
+      }
+    }
+  },
+  {
+    "name": "a report with nothing connected: every field is a problem and the example is empty",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "final_report",
+          "inputs": {},
+          "config": {
+            "fields": [
+              {
+                "name": "flagged",
+                "type": "boolean",
+                "from": "any.positive"
+              }
+            ],
+            "privacy": {
+              "allow_free_text": false,
+              "min_count": 1,
+              "max_result_bytes": 1024
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "flagged",
+          "type": "boolean",
+          "meaning": "any.positive",
+          "example": null,
+          "problem": "the report has no input connected"
+        }
+      ],
+      "notes": [],
+      "example": {}
+    }
+  },
+  {
+    "name": "a Records report: metadata in the box's order, then the included records",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "records_report",
+          "inputs": {
+            "records": "logs.records"
+          },
+          "config": {
+            "metadata": [
+              "record_count",
+              "session_count",
+              "agent_count",
+              "agent_ids",
+              "kind_counts",
+              "first_ts",
+              "last_ts",
+              "content_bytes"
+            ],
+            "include_records": true,
+            "records": {
+              "max_records": 5,
+              "fields": [
+                "id",
+                "kind",
+                "content"
+              ],
+              "max_content_chars": 200
+            },
+            "min_count": 3,
+            "max_result_bytes": 4096
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "record_count",
+          "type": "integer",
+          "meaning": "records that reached the report",
+          "example": 75
+        },
+        {
+          "name": "session_count",
+          "type": "integer",
+          "meaning": "sessions they belong to",
+          "example": 12
+        },
+        {
+          "name": "agent_count",
+          "type": "integer",
+          "meaning": "agents (who sent them)",
+          "example": 4
+        },
+        {
+          "name": "agent_ids",
+          "type": "list of string",
+          "meaning": "the agents, at most 64",
+          "example": [
+            "agent-1",
+            "agent-2"
+          ]
+        },
+        {
+          "name": "kind_counts",
+          "type": "object",
+          "meaning": "records of each kind",
+          "example": {
+            "request": 20,
+            "response": 30,
+            "tool_call": 12,
+            "tool_result": 13
+          }
+        },
+        {
+          "name": "first_ts",
+          "type": "string",
+          "meaning": "earliest record",
+          "example": "2026-01-05T09:00:00Z"
+        },
+        {
+          "name": "last_ts",
+          "type": "string",
+          "meaning": "latest record",
+          "example": "2026-01-05T17:30:00Z"
+        },
+        {
+          "name": "content_bytes",
+          "type": "integer",
+          "meaning": "bytes of text in all of them",
+          "example": 48210
+        },
+        {
+          "name": "records_total",
+          "type": "integer",
+          "meaning": "records that reached the report",
+          "example": 75
+        },
+        {
+          "name": "records_included",
+          "type": "integer",
+          "meaning": "records included below",
+          "example": 1
+        },
+        {
+          "name": "records",
+          "type": "list of {id, kind, content, content_length}",
+          "meaning": "the first records, at most 5, text cut to 200 characters",
+          "example": [
+            {
+              "id": "record-1",
+              "kind": "request",
+              "content": "text",
+              "content_length": 4
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "A count below 3 is reported as 0."
+      ],
+      "example": {
+        "agent_count": 4,
+        "agent_ids": [
+          "agent-1",
+          "agent-2"
+        ],
+        "content_bytes": 48210,
+        "first_ts": "2026-01-05T09:00:00Z",
+        "kind_counts": {
+          "request": 20,
+          "response": 30,
+          "tool_call": 12,
+          "tool_result": 13
+        },
+        "last_ts": "2026-01-05T17:30:00Z",
+        "record_count": 75,
+        "records": [
+          {
+            "id": "record-1",
+            "kind": "request",
+            "content": "text",
+            "content_length": 4
+          }
+        ],
+        "records_included": 1,
+        "records_total": 75,
+        "session_count": 12
+      }
+    }
+  },
+  {
+    "name": "a Records report with two facts and no records",
+    "plan": {
+      "version": "aiab-plan-ir/v0",
+      "plan_id": "example",
+      "title": "",
+      "nodes": [
+        {
+          "id": "logs",
+          "type": "input_logs",
+          "inputs": {},
+          "config": {
+            "source": "demo",
+            "input_scope": {
+              "agents": []
+            },
+            "filter": {
+              "kinds": [
+                "request",
+                "response",
+                "tool_call",
+                "tool_result"
+              ],
+              "keywords": []
+            }
+          }
+        },
+        {
+          "id": "report",
+          "type": "records_report",
+          "inputs": {
+            "records": "logs.records"
+          },
+          "config": {
+            "metadata": [
+              "record_count",
+              "session_count"
+            ],
+            "include_records": false,
+            "min_count": 1,
+            "max_result_bytes": 4096
+          }
+        }
+      ]
+    },
+    "expect": {
+      "fields": [
+        {
+          "name": "record_count",
+          "type": "integer",
+          "meaning": "records that reached the report",
+          "example": 75
+        },
+        {
+          "name": "session_count",
+          "type": "integer",
+          "meaning": "sessions they belong to",
+          "example": 12
+        }
+      ],
+      "notes": [],
+      "example": {
+        "record_count": 75,
+        "session_count": 12
+      }
+    }
+  }
+]

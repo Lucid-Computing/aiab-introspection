@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active = "agreements" %}
-{% block head %}{% if keys and keys.busy and not key_wait %}<meta http-equiv="refresh" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
+{% block head %}{% if keys and keys.busy and not key_wait %}<meta name="live" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/agreements" class="link">← Agreements</a>{% if view %} · <a href="{{ base }}/plan" class="link">{{ view.plan_id }}</a>{% endif %}</p>
 <h1>Sign</h1>
@@ -13,6 +13,7 @@
 {% if view.issue %}<p class="form-message error">The box would reject this plan: <span class="mono">{{ view.issue }}</span> ({{ view.issue_where }}). Fix it before signing.</p>{% endif %}
 <p class="plan-digest">{{ view.digest }}</p>
 {% if view.discloses %}<p class="plan-discloses">{{ view.discloses }}</p>{% endif %}
+{% with leaves = view.leaves, unfolded = true %}{% include "_released.html" %}{% endwith %}
 
 <div class="stack">
   {% for party in parties %}{% set s = view.signatures[party] %}
@@ -44,7 +45,7 @@
         <input type="hidden" id="sig-{{ party }}" name="signature">
         <input type="hidden" id="cert-{{ party }}" name="certificate">
       </form>
-      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}">
+      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-live-keep>
         <p class="field-hint browser-key-note" hidden></p>
         <div data-state="unsupported" hidden>
           <p class="explain">This browser cannot make signing keys. Use a newer Safari, Firefox or Chrome.</p>

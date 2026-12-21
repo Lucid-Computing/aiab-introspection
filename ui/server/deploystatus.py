@@ -3,9 +3,9 @@ it knows: per party, the key this UI holds, the key production trusts, the key t
 trusts, and the pull request in between (``keys``). Answered from GitHub's API plus the
 box's manifest.
 
-Public repositories answer without a token, but only 60 times an hour per address, so
-answers are cached for a short while and a token is used when one is around
-(GITHUB_TOKEN on the server, `gh auth token` on a laptop)."""
+Without a token (GITHUB_TOKEN on the server, `gh auth token` on a laptop) nothing is asked:
+GitHub answers only 60 times an hour per address, far fewer than the refresh loop needs, and
+the server's own copy of the repository stands in for production's trust file."""
 
 from __future__ import annotations
 
@@ -45,6 +45,17 @@ def _token() -> str | None:
         return done.stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+_has_token: bool | None = None
+
+
+def has_token() -> bool:
+    """Whether this server asks GitHub at all; decided once, at the first question."""
+    global _has_token
+    if _has_token is None:
+        _has_token = _token() is not None
+    return _has_token
 
 
 def _client() -> httpx.AsyncClient:
@@ -112,6 +123,8 @@ def github_why() -> str:
 async def _get(client, path: str, params: dict | None = None, raw=False):
     """The cached answer when there is one (refreshing it behind the page if it is old),
     otherwise the live answer. ``client`` is unused and kept for the call sites."""
+    if not has_token():
+        return None
     key = (path, tuple(sorted((params or {}).items())), raw)
     hit = _answers.get(key)
     if hit is None:
@@ -125,7 +138,7 @@ async def _get(client, path: str, params: dict | None = None, raw=False):
 
 async def warm_up(settings: Settings) -> None:
     """Fetch what every Agreements page needs, so the first load is fast too."""
-    if not settings.repo:
+    if not settings.repo or not has_token():
         return
     try:
         await production_trust(settings)
@@ -328,7 +341,7 @@ async def keys(
             except (httpx.HTTPError, ValueError, KeyError):
                 pass
         info["label"], info["tone"], info["busy"] = _key_summary(
-            info, trust is not None, out["github_why"]
+            info, trust is not None, out["github_why"], asked=has_token()
         )
         out["parties"][party] = info
     # When GitHub does not answer, the copy's keys stand in: that must not turn every
@@ -339,12 +352,15 @@ async def keys(
 
 
 def _key_summary(
-    info: dict[str, Any], github_ok: bool, why: str | None = None
+    info: dict[str, Any], github_ok: bool, why: str | None = None, asked: bool = True
 ) -> tuple[str, str, bool]:
     """One line per party. ``production`` is the key on GitHub, which this UI checks
-    against; ``box`` the box's; ``submitted`` the key in the party's latest pull request."""
+    against; ``box`` the box's; ``submitted`` the key in the party's latest pull request.
+    Nothing when GitHub was not asked (no token): the copy's keys stand in silently."""
     prod, box, sub = info["production"], info["box"], info["submitted"]
     pr, check, release = info["pr"], info["check"], info["release"]
+    if not asked:
+        return "", "", False
     if not github_ok:
         return (
             f"could not read the trusted keys from GitHub ({why or 'no answer'}) · checking"

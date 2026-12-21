@@ -7,11 +7,11 @@ logger exports, and does not synthesize signatures to bypass audit admission.
 
 ## Installed receiver
 
-- Host: `claude-dev.tail0f71c2.ts.net`, last observed tailnet IP `100.118.42.114`.
-- Service: `aiab-proxy-ingest.service`, enabled at boot, running as `jon`.
+- Host: `<receiver-host>.ts.net`, a development machine on Lucid's tailnet (name and IP withheld).
+- Service: `aiab-proxy-ingest.service`, enabled at boot, running as an unprivileged user.
 - Local address: `http://127.0.0.1:8090`.
-- Storage: `/home/jon/.local/share/aiab-proxy-ingest/llm-proxy-test.lucidcompute.com/`.
-- Source: `/home/jon/projects/aiab-audit-execution/static/aiab/proxy_ingest.py`.
+- Storage: `~/.local/share/aiab-proxy-ingest/llm-proxy-test.lucidcompute.com/`.
+- Source: `static/aiab/proxy_ingest.py` in the deployed checkout.
 - Service template: `static/deploy/proxy-ingest/aiab-proxy-ingest.service`.
 
 This host holds plaintext conversations outside the Tinfoil audit enclave. The
@@ -29,10 +29,10 @@ The installed forwarding configuration is:
 
 ```sh
 sudo tailscale serve --bg --https=443 http://127.0.0.1:8090
-curl https://claude-dev.tail0f71c2.ts.net/healthz
+curl https://<receiver-host>.ts.net/healthz
 ```
 
-Ask Alex to configure the test proxy destination using the confirmed IP/DNS name.
+The test proxy's operator configures its destination using the confirmed IP/DNS name.
 There is currently only one sender destination; coordinate before switching it.
 ACLs must restrict uploads to the proxy sender. Tailscale HTTPS alone does not
 prove the producer's measured code or authenticate records cryptographically.
@@ -62,7 +62,7 @@ Non-UTF-8 bodies fail explicitly rather than silently discarding bytes. Source
 stream, segment start and within-segment offsets preserve stable ordering.
 
 ```sh
-cd /home/jon/projects/aiab-audit-execution/static
+cd <checkout>/static
 uv run python -m aiab.proxy_ingest decode \
   /absolute/path/llmproxy-test-LOGID-FIRST-LAST.jsonl.zst \
   --mapping /absolute/private/request-identities.json \

@@ -2,7 +2,8 @@
 
 The worker runs the plan; this process owns the model. For each model node the worker
 sends one batch of texts. The broker checks that the node is a model node of the signed
-plan and has not been served before, builds the prompts itself (prompts.py), preflights
+plan and has not been served before, builds the prompts itself (prompts.py), asks the model
+the node names (one of the image's, bundle.check_bundle), preflights
 every text against the model's context before the first inference of that batch, validates
 every answer against the schema it dictated, and only then hands the answers back. Worker
 stderr is discarded.
@@ -34,16 +35,23 @@ PLAN_CPU_SECONDS = 3600
 LINE_LIMIT = sys.maxsize
 
 
+def model_for(model, node: dict):
+    """The model a node names. The box's models offer ``select`` (model.ModelSet); a single
+    model, such as the development stand-in, serves every node itself."""
+    select = getattr(model, "select", None)
+    return model if select is None else select(model_settings(node)["id"])
+
+
 def budgets(nodes: dict, model) -> dict[str, int]:
-    """Per model node, the largest user message (UTF-8 bytes) that fits the model's context
+    """Per model node, the largest user message (UTF-8 bytes) that fits its model's context
     next to the node's system prompt and answer budget. Empty for a model that does not say
     (the development stand-in), so nothing is split."""
-    measure = getattr(model, "user_budget", None)
-    if measure is None:
-        return {}
     out = {}
     for node in nodes.values():
         if is_model_node(node):
+            measure = getattr(model_for(model, node), "user_budget", None)
+            if measure is None:
+                continue
             system = prompts.request(node, "")[0][0]["content"]
             out[node["id"]] = measure(system, model_settings(node)["max_output_tokens"])
     return out
@@ -137,12 +145,13 @@ async def execute(bundle, records, model):
             served.add(node["id"])
             budget = model_settings(node)["max_output_tokens"]
             requests = [prompts.request(node, text) for text in texts]
+            asked = model_for(model, node)
             # Check every complete prompt of this node before any inference, never truncate.
             for content, _ in requests:
-                await model.check_messages(content, budget)
+                await asked.check_messages(content, budget)
             answers = []
             for content, schema in requests:
-                answer = await model.complete(content, schema, budget)
+                answer = await asked.complete(content, schema, budget)
                 validate(answer, schema, "model_output_invalid")
                 answers.append(prompts.normalize_answer(node, answer))
             await send({"answers": answers})

@@ -1,0 +1,6 @@
+# Routes security reports away from public issues (see SECURITY.md).
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Lucid-Computing/aiab-introspection/security/advisories/new
+    about: Report vulnerabilities privately, as SECURITY.md describes, never in a public issue.
