@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this work, please cite it as below."
-title: "AIAB (Auditor-in-a-Box): privacy-preserving inference introspection in a confidential VM"
+title: "Snoopy (formerly AIAB, Auditor-in-a-Box): privacy-preserving inference introspection in a confidential VM"
 abstract: "A lab and an auditor agree on an audit plan and both sign it. The box, running in a confidential VM, runs exactly that plan over signed logs and returns a small signed report. Research prototype; the full requirements are not yet met."
 type: software
 authors:
