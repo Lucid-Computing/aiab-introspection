@@ -5,16 +5,17 @@
  * (counts, proportions, "any", max score), never per-item results or evidence.
  */
 import { nodeById, splitRef } from "./ports";
+import { classifierLabelNames } from "./shape";
 import type { FieldType, FinalReport, Plan, PlanNode, ReportField } from "./types";
 
 export const REPORT_INPUT = "result";
 
 export type Resolved = { ok: true; type: FieldType } | { ok: false; message: string };
 
-/** Labels a Classifications output can carry, or null when not known statically. */
+/** Labels a Classifications output can carry (abstain only with a threshold, as in the box), or null when not known statically. */
 export function classifierLabels(source: PlanNode | undefined): string[] | null {
   if (source?.type !== "classifier") return null;
-  return [...source.config.labels.map((l) => l.name), "abstain"];
+  return classifierLabelNames(source);
 }
 
 /** The node whose output the report releases. */
@@ -29,7 +30,7 @@ export function fieldPath(f: ReportField): string {
 }
 
 export const CLASSIFICATION_PATHS = [
-  { path: "count", type: "integer", note: "number of items classified" },
+  { path: "count", type: "integer", note: "number of items judged" },
   { path: "max_score", type: "number", note: "highest score of any item" },
   { path: "count.<label>", type: "integer", note: "items with this label" },
   { path: "proportion.<label>", type: "number", note: "share of items with this label" },

@@ -111,6 +111,9 @@ uv run python -m aiab.baked.check ../plan
 make check
 ```
 
+The committed `plan/` carries signatures from before certificates (1 Nov 2026), so the
+check reports `invalid_certificate` on it until it is re-signed as above.
+
 The demo uses the existing two locally provisioned test-role keys; it does not
 establish independent institutional approval. Production parties keep their own keys.
 
@@ -129,13 +132,14 @@ Tinfoil instance and verifies the expected policy/attestation and health:
 ```sh
 PYTHONPATH=static static/.venv/bin/python static/deploy/tinfoil/audit/release.py \
   --source-ref dev --tag v0.2.0 \
-  --key-directory /home/jon/.local/share/aiab-audit-demo \
+  --key-directory ~/.local/share/aiab-audit-demo \
   --output /tmp/new-release-attempt --execute
 ```
 
 Run from a clean pushed checkout. Use a fresh release tag and output directory.
 `release.yml` runs the same procedure on a push to `production`, `staging` or `dev` that
-touches `static/` or `.dockerignore`. No provider admin credential is installed in CI.
+touches `static/` or `.dockerignore`. CI holds Lucid's Tinfoil control-plane key
+(`TINFOIL_API_KEY`) for `release.yml` only; see [BRANCHES_AND_RELEASE.md](BRANCHES_AND_RELEASE.md).
 
 ## Submit input and get a report
 
@@ -161,12 +165,12 @@ Prepare an explicitly synthetic, genuinely signed request:
 ```sh
 uv run python -m auditor.baked --folder ../plan mock-export \
   --records ../plan/tests/transcripts/benign_coding.jsonl \
-  --private /home/jon/.local/share/aiab-audit-demo/logger.key \
+  --private ~/.local/share/aiab-audit-demo/logger.key \
   --submission-id demo-unique-001 --output /tmp/submission.json
 
 uv run python -m auditor.baked --folder ../plan submit \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --input /tmp/submission.json --output /tmp/admission.json
 ```
 
@@ -177,7 +181,7 @@ before sending private data, and attaches the signed plan folder to the submissi
 ```sh
 uv run python -m auditor.baked --folder ../plan report \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --run-id RUN_ID --input-commitment sha256:EXPECTED \
   --output /tmp/report.json
 ```

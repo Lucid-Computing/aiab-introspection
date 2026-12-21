@@ -1,6 +1,7 @@
 """Every page renders with one agreement on disk and no deploy slot, box or GitHub."""
 
 import json
+import re
 import shutil
 from dataclasses import replace
 
@@ -60,7 +61,11 @@ def test_page_renders(client, path):
 
 def test_runs_page_offers_the_signed_agreement_and_names_what_is_missing(client):
     html = client.get("/runs").text
-    assert 'agreement=bio" title' in html and "Plan to send" in html
+    # The agreement is picked from a dropdown; the chosen one is selected.
+    assert '<select name="agreement" aria-label="Agreement" onchange="this.form.submit()">' in html
+    assert '<option value="bio" selected>' in html
+    assert "Plan to send" in html and "Start the run" in html
+    assert "Left out" not in html and "See them on Logs" not in html
     assert "sha256:9b16420a35b9eea517ef88e6715726425d20387967ea40ff7e22f401cc2fcc9e" in html
     assert "lab.token in" in html  # the demo keys are missing, so the run is off
 
@@ -107,12 +112,17 @@ def test_runs_page_and_run_start_follow_the_chosen_log_source(client, tmp_path, 
         (logs / who).mkdir(parents=True)
         (logs / who / "live.jsonl").write_text(_record(f"{who}-user", f"{who} prompt"))
 
+    # An agreement that names no session sends none: the page says so.
+    page = client.get("/runs?agreement=bio").text
+    assert "names no session" in page and 'name="session"' not in page
+    named = {"shared"}
+    monkeypatch.setattr(ui.runs, "plan_sessions", lambda folder: named)
+
     page = client.get("/runs?agreement=bio").text  # default: Dev Agent Logs
-    assert "from Dev Agent Logs" in page and "from Prod Agent Logs" not in page
-    assert 'name="logs" value="dev"' in page
+    assert 'name="logs" value="dev"' in page and 'name="logs" value="prod"' not in page
     assert 'class="srcsel"' not in page  # the log is the agreement's choice, not the page's
     page = client.get("/runs?agreement=bio&logs=prod").text
-    assert "from Prod Agent Logs" in page and "from Dev Agent Logs" not in page
+    assert 'name="logs" value="prod"' in page and 'name="logs" value="dev"' not in page
 
     started = {}
 
@@ -120,21 +130,49 @@ def test_runs_page_and_run_start_follow_the_chosen_log_source(client, tmp_path, 
         return {"ok": True, "missing": [], "release": None, "plan_digest": "x"}
 
     def fake_start(settings, user, agreement, folder, records, label=None, sent=None):
-        started.update(records=records, label=label)
+        # The run's records come as a file, one a line, which the run takes for its own.
+        lines = records.read_text().splitlines()
+        started.update(records=[json.loads(line) for line in lines], label=label)
         return "run-1"
 
     monkeypatch.setattr(ui, "_run_preflight", ready)
     monkeypatch.setattr(ui.runs, "start_run", fake_start)
     monkeypatch.setattr(ui.pv, "record_change", lambda *a, **k: None)
+
+    # And a start is refused when no session is named.
+    named.clear()
+    response = client.post(
+        "/runs/start", data={"agreement": "bio", "logs": "prod", "session": "shared"}
+    )
+    assert "names%20no%20session" in response.headers["location"] and not started
+    named.add("shared")
     response = client.post(
         "/runs/start", data={"agreement": "bio", "logs": "prod", "session": "shared"}
     )
     assert response.status_code == 303 and response.headers["location"] == "/runs/run-1"
-    assert [r["content"] for r in started["records"]] == ["prod prompt"]
+    # The chosen source's records come first. A session named by the agreement is sent from
+    # every source that holds one of that id, so the other's follow.
+    assert [r["content"] for r in started["records"]] == ["prod prompt", "dev prompt"]
     assert "from Prod Agent Logs" in started["label"]
     response = client.post("/runs/start", data={"agreement": "bio", "session": "shared"})
-    assert [r["content"] for r in started["records"]] == ["dev prompt"]
+    assert [r["content"] for r in started["records"]] == ["dev prompt", "prod prompt"]
     assert "from Dev Agent Logs" in started["label"]
+
+    # The builder is told each session's size and the most a run can send.
+    listing = client.get("/logs/sessions.json?logs=prod").json()
+    assert listing["limit"] == 50 << 20 and listing["sessions"][0]["bytes"] > 0
+
+    # Over the most a run may send (sizes change after an agreement is signed): a start is
+    # refused and nothing of it is left in the runs folder.
+    small = replace(ui.settings, max_send_mb=0.00001)  # about 10 bytes
+    monkeypatch.setattr(ui, "settings", small)
+    assert ui._named_bytes({"shared"}) > 10
+    started.clear()
+    response = client.post(
+        "/runs/start", data={"agreement": "bio", "logs": "prod", "session": "shared"}
+    )
+    assert "run%20can%20send" in response.headers["location"].replace("+", "%20")
+    assert not started and not list(small.runs_dir.glob(".incoming-*"))
 
 
 def test_a_plant_session_is_sent_to_the_box_as_the_plant_wrote_it(client, tmp_path, monkeypatch):
@@ -162,13 +200,16 @@ def test_a_plant_session_is_sent_to_the_box_as_the_plant_wrote_it(client, tmp_pa
         return {"ok": True, "missing": [], "release": None, "plan_digest": "x"}
 
     def fake_start(settings, user, agreement, folder, records, label=None, sent=None):
-        started.update(records=records, label=label)
+        # The run's records come as a file, one a line, which the run takes for its own.
+        lines = records.read_text().splitlines()
+        started.update(records=[json.loads(line) for line in lines], label=label)
         return "run-1"
 
     monkeypatch.setattr(ui, "_run_preflight", ready)
     monkeypatch.setattr(ui.runs, "start_run", fake_start)
     monkeypatch.setattr(ui.pv, "record_change", lambda *a, **k: None)
-    assert "from Plant Logs" in client.get("/runs?agreement=bio&logs=plant").text
+    monkeypatch.setattr(ui.runs, "plan_sessions", lambda folder: {"s1"})
+    assert 'name="logs" value="plant"' in client.get("/runs?agreement=bio&logs=plant").text
     response = client.post(
         "/runs/start", data={"agreement": "bio", "logs": "plant", "session": "s1"}
     )
@@ -266,7 +307,8 @@ def test_sign_is_one_step_from_the_plan_and_the_list_and_the_sign_screen_is_the_
     assert 'quick-sign" href="/a/bio/sign" data-party="lab" data-digest="sha256:' in plan
     assert 'data-upload="/a/bio/sign/upload" data-next="/a/bio/plan"' in plan
     assert "Waiting for the lab · Signed by the auditor." in plan
-    assert 'href="/a/bio/sign">Keys and signatures</a>' in plan
+    assert 'href="/a/bio/plan/bundle.zip" download>plan.zip</a> · the plan files' in plan
+    assert "Keys and signatures" not in plan
     listing = client.get("/agreements").text
     assert '<script src="/assets/sign.js" defer></script>' in listing
     assert 'quick-sign" href="/a/bio/sign" data-party="lab"' in listing
@@ -349,23 +391,28 @@ def test_a_run_reads_the_log_source_the_input_filter_names(client, tmp_path, mon
 
     plan_file = tmp_path / "agreements/bio/plan.json"
     plan = json.loads(plan_file.read_text())
-    next(n for n in plan["nodes"] if n["type"] == "input_logs")["config"]["source"] = "prod"
+    source = next(n for n in plan["nodes"] if n["type"] == "input_logs")["config"]
+    source["source"] = "prod"
+    source["filter"]["sessions"] = ["shared"]
     plan_file.write_text(json.dumps(plan))
+    # Only prod holds the session named: one of the same id in dev would be sent as well.
     logs = tmp_path / "logs"
-    for who in ("prod", "dev"):
-        (logs / who).mkdir(parents=True, exist_ok=True)
-        (logs / who / "live.jsonl").write_text(_record(f"{who}-user", f"{who} prompt"))
-    # The edit above broke the signatures; the summary bar shows only for a runnable agreement.
+    (logs / "prod").mkdir(parents=True, exist_ok=True)
+    (logs / "prod" / "live.jsonl").write_text(_record("prod-user", "prod prompt"))
+    # The edit above broke the signatures; Start the run shows only for a runnable agreement.
     monkeypatch.setattr(ui, "_runnable", lambda rows: rows)
     page = client.get("/runs?agreement=bio&logs=dev").text
-    assert "from Prod Agent Logs, as the agreement" in page and 'class="srcsel"' not in page
+    assert 'name="logs" value="prod"' in page and 'name="logs" value="dev"' not in page
+    assert 'class="srcsel"' not in page
     started = {}
 
     async def ready(_folder):
         return {"ok": True, "missing": [], "release": None, "plan_digest": "x"}
 
     def fake_start(settings, user, agreement, folder, records, label=None, sent=None):
-        started.update(records=records, label=label)
+        # The run's records come as a file, one a line, which the run takes for its own.
+        lines = records.read_text().splitlines()
+        started.update(records=[json.loads(line) for line in lines], label=label)
         return "run-1"
 
     monkeypatch.setattr(ui, "_run_preflight", ready)
@@ -424,3 +471,141 @@ def test_a_button_address_opened_as_a_page_goes_to_its_page(client):
     assert to("/a/bio/delete") == "/a/bio/plan"
     assert to("/runs/start").startswith("/runs")  # an existing page route takes it
     assert to("/agreements/nothing/here") is None  # a page that does not exist is still a 404
+
+
+def test_an_auditor_sees_only_the_sessions_sent_as_them(client, tmp_path, monkeypatch):
+    """The lab sees every session of an agent log. An auditor sees only the sessions whose
+    sender is their username, or a name AIAB_LOG_OWNERS gives them: on the Logs page, in
+    the session picker, on the Runs page, and a run cannot be started on the others."""
+    logs = tmp_path / "logs" / "dev"
+    logs.mkdir(parents=True)
+    (logs / "live.jsonl").write_text(
+        _record("dev-user", "dev prompt", "s-dev") + _record("auditor1", "my prompt", "s-mine")
+    )
+    assert len(client.get("/logs/sessions.json?logs=dev").json()["sessions"]) == 2  # the lab
+    lab_page = client.get("/logs?logs=dev").text
+    assert 'name="who"' in lab_page and "sent as" not in lab_page
+
+    auditor = {"username": "Auditor1", "party": "auditor", "display_name": "Auditor 1"}
+    monkeypatch.setattr(ui, "user_of", lambda request: auditor)
+    listing = client.get("/logs/sessions.json?logs=dev").json()["sessions"]
+    assert [s["who"] for s in listing] == ["auditor1"]
+    page = client.get("/logs?logs=dev").text
+    assert "s-mine" in page and "s-dev" not in page and "dev-user" not in page
+    assert 'name="who"' not in page and "1 requests on disk, sent as auditor1" in page
+    assert "dev prompt" not in client.get("/logs?logs=dev&session=s-dev").text
+    # The agreement names both sessions: a run sends the ones named, and of those an
+    # auditor only their own.
+    monkeypatch.setattr(ui.runs, "plan_sessions", lambda folder: {"s-dev", "s-mine"})
+    runs_page = client.get("/runs?agreement=bio&logs=dev").text
+    assert 'value="s-mine"' in runs_page and "s-dev" not in runs_page
+
+    started = {}
+
+    async def ready(_folder):
+        return {"ok": True, "missing": [], "release": None, "plan_digest": "x"}
+
+    def fake_start(settings, user, agreement, folder, records, label=None, sent=None):
+        # The run's records come as a file, one a line.
+        started.update(records=[json.loads(x) for x in records.read_text().splitlines()])
+        return "run-1"
+
+    monkeypatch.setattr(ui, "_run_preflight", ready)
+    monkeypatch.setattr(ui.runs, "start_run", fake_start)
+    monkeypatch.setattr(ui.pv, "record_change", lambda *a, **k: None)
+    response = client.post(
+        "/runs/start", data={"agreement": "bio", "logs": "dev", "session": "s-dev"}
+    )
+    assert response.status_code == 303 and not started
+    client.post("/runs/start", data={"agreement": "bio", "logs": "dev", "session": "s-mine"})
+    assert [r["content"] for r in started["records"]] == ["my prompt"]
+
+    owners = replace(ui.settings, log_owners={"auditor1": ("dev-user",)})
+    monkeypatch.setattr(ui, "settings", owners)
+    assert len(client.get("/logs/sessions.json?logs=dev").json()["sessions"]) == 2
+
+
+def test_log_owners_come_from_the_environment():
+    from server.config import log_owners_from_env
+
+    env = {"AIAB_LOG_OWNERS": "auditor1=tester+alex-test3, Auditor2=caleb,broken,=x,y="}
+    assert log_owners_from_env(env) == {
+        "auditor1": ("tester", "alex-test3"),
+        "auditor2": ("caleb",),
+    }
+    assert log_owners_from_env({}) == {}
+
+
+def test_the_header_links_run_from_how_it_works_to_runs(client):
+    html = client.get("/runs").text
+    links = [
+        '<a class="nav-link " href="/how">How it works</a>',
+        '<a class="nav-link " href="/logs">Logs</a>',
+        '<a class="nav-link " href="/agreements">Agreements</a>',
+        '<a class="nav-link active" href="/runs">Runs</a>',
+    ]
+    at = [html.index(link) for link in links]
+    assert at == sorted(at)
+
+
+def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_path):
+    """While editing, the plan page's Save button drives the builder frame (plan.js) and
+    leaving with unsaved changes asks first; the frame itself shows no Save button."""
+    (tmp_path / "agreements/bio/signatures/lab.sig").unlink()
+    (tmp_path / "agreements/bio/signatures/auditor.sig").unlink()
+    page = client.post("/a/bio/plan/edit", follow_redirects=True).text
+    assert '<script src="/assets/plan.js?v=' in page
+    save = page.index('<button class="btn btn--primary" id="plan-save" disabled>Save</button>')
+    sign = page.index('<a class="btn btn--primary" href="/a/bio/sign">Sign</a>')
+    assert save < sign
+    assert 'id="plan-save-note" role="status"' in page
+    assert client.get("/assets/plan.js").status_code == 200
+
+
+def _run_state(status):
+    first = "running" if status == "running" else "done"
+    keys = ["verify", "attest", "export", "submit", "report", "offline"]
+    return {
+        "id": "run-1",
+        "status": status,
+        "agreement": "bio",
+        "by": {"user": "lab", "party": "lab"},
+        "started": "2026-12-02T13:00:00",
+        "outcome": {"title": "Running", "error": None, "help": "", "verified": False},
+        "result": {},
+        "steps": [
+            {"key": k, "title": k, "status": first if i == 0 else "waiting", "explain": ""}
+            for i, k in enumerate(keys)
+        ],
+    }
+
+
+def test_a_running_run_updates_in_place_instead_of_reloading(client, monkeypatch):
+    """A page that changes by itself says how often (a live meta) and live.js swaps only
+    what changed. No page reloads itself with a meta refresh, which flashed the page and
+    closed every open fold."""
+    monkeypatch.setattr(ui.runs, "load_run", lambda settings, run_id: _run_state("running"))
+    monkeypatch.setattr(ui.runs, "result_view", lambda settings, state: None)
+    monkeypatch.setattr(ui.runs, "run_counts", lambda settings, state: None)
+    page = client.get("/runs/run-1").text
+    assert '<meta name="live" content="3">' in page and "http-equiv" not in page
+    assert "/assets/live.js" in page and "this page updates itself" in page
+    monkeypatch.setattr(ui.runs, "load_run", lambda settings, run_id: _run_state("done"))
+    assert 'name="live"' not in client.get("/runs/run-1").text
+    templates = REPO_ROOT / "ui/server/templates"
+    assert not [p.name for p in templates.glob("*.html") if "http-equiv" in p.read_text()]
+    assert client.get("/assets/live.js").status_code == 200
+
+
+def test_how_it_works_is_four_short_lines(client):
+    """The page says what the box guarantees in four lines and nothing else: no sections,
+    no drawings."""
+    page = client.get("/how").text
+    assert re.findall(r"<strong>(.*?)</strong>", page.split("<main")[1].split("</main>")[0]) == [
+        "Only runs signed plans.",
+        "Checks what comes in.",
+        "Only a short report comes out.",
+        "Attested.",
+    ]
+    assert "<h2>" not in page and "<figure" not in page and "/assets/how/" not in page
+    assert '<a class="nav-link active" href="/how">How it works</a>' in page

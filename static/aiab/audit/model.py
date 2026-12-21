@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+
 from aiab.audit.protocol import AuditError, canonical, closed, decode, validate
 from aiab.audit.transport import RoutedConnection
 
@@ -9,6 +12,13 @@ from aiab.audit.transport import RoutedConnection
 # generation prompt) and around each message; generous for gpt-oss's harmony format.
 PROMPT_OVERHEAD_TOKENS = 256
 MESSAGE_OVERHEAD_TOKENS = 16
+
+# Tinfoil limits tokens per minute per key and answers 429 past it ("Rate limit reached for
+# tokens. Retry after 29 seconds."). A large run sends many near-full-context prompts in a
+# row, so the box waits as told and sends the same request again.
+RATE_LIMIT_RETRIES = 12
+RATE_LIMIT_WAIT_SECONDS = (1, 120)
+RETRY_AFTER = re.compile(r"retry after (\d+(?:\.\d+)?) ?s", re.IGNORECASE)
 
 SCORE_SCHEMA = closed({"score": {"type": "number", "minimum": 0, "maximum": 1}})
 
@@ -68,7 +78,17 @@ class PinnedModel:
         }
 
     async def request(self, body: bytes):
-        """One chat completion. The router's TLS key changes when Tinfoil releases a new
+        """One chat completion, sent again after the wait Tinfoil asks for when it answers
+        429 (its per-key token rate limit). Any other status is returned as it is."""
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            status, result = await self.send(body)
+            if status != 429 or attempt == RATE_LIMIT_RETRIES:
+                return status, result
+            await asyncio.sleep(retry_wait(result, attempt))
+        raise AssertionError("unreachable")
+
+    async def send(self, body: bytes):
+        """One attested POST. The router's TLS key changes when Tinfoil releases a new
         router: then attest the router afresh, under the same rule as at start-up, and send
         the request once more. Nothing is sent to an endpoint that has not been verified."""
         for attempt in range(2):
@@ -175,6 +195,81 @@ class PinnedModel:
 
     async def close(self):
         await self.connection.close()
+
+
+class RoutedModel(PinnedModel):
+    """A model the image lists without a reviewed serving release (baked/models.py). The box
+    reaches it by name through the attested router and checks that each answer names an
+    enclave of that model; requests and answer checks are those of the pinned model."""
+
+    def __init__(self, model: dict, credential: str):
+        self.model, self.credential = model, credential
+        self.connection = RoutedConnection(model["host"], model["id"])
+
+
+class ModelSet:
+    """Every model a plan may name, each with its own attested connection. ``select`` gives
+    the model a node names; used as a model itself, the set is its first one, the pinned
+    model, so the health route and anything that asks for no model see what they did."""
+
+    def __init__(self, models: list[PinnedModel]):
+        self.models = {m.model["id"]: m for m in models}
+        if not models or len(self.models) != len(models):
+            raise AuditError("unapproved_model_binding")
+        self.pinned = models[0]
+
+    @classmethod
+    def of(cls, models: list[dict], credential: str) -> ModelSet:
+        """The set for a list of model settings (models.allowed_models): the first is the
+        pinned model, bound to its reviewed release; the others are routed."""
+        return cls(
+            [PinnedModel(models[0], credential)] + [RoutedModel(m, credential) for m in models[1:]]
+        )
+
+    def select(self, model_id: str) -> PinnedModel:
+        model = self.models.get(model_id)
+        if model is None:
+            raise AuditError("model_unavailable")
+        return model
+
+    @property
+    def model(self) -> dict:
+        return self.pinned.model
+
+    @property
+    def route(self) -> dict:
+        """The pinned model's route, and the enclaves that served each other model so far."""
+        routed = {i: m.route["enclaves"] for i, m in self.models.items() if m is not self.pinned}
+        return {**self.pinned.route, "routed": routed}
+
+    async def start(self):
+        """Attest the router for every model before any of them is used. One that fails
+        fails the start, as the pinned model alone did."""
+        await asyncio.gather(*(m.start() for m in self.models.values()))
+
+    async def check_messages(self, content: list[dict], max_output_tokens: int):
+        await self.pinned.check_messages(content, max_output_tokens)
+
+    def user_budget(self, system: str, max_output_tokens: int) -> int:
+        return self.pinned.user_budget(system, max_output_tokens)
+
+    async def complete(self, content: list[dict], schema: dict, max_output_tokens: int) -> dict:
+        return await self.pinned.complete(content, schema, max_output_tokens)
+
+    async def close(self):
+        await asyncio.gather(*(m.close() for m in self.models.values()))
+
+
+def retry_wait(result, attempt: int) -> float:
+    """Seconds to wait after a 429: what Tinfoil's message says, else doubling from 5 s;
+    held within RATE_LIMIT_WAIT_SECONDS either way."""
+    low, high = RATE_LIMIT_WAIT_SECONDS
+    try:
+        found = RETRY_AFTER.search(result["error"]["message"])
+    except (KeyError, TypeError):
+        found = None
+    wait = float(found.group(1)) + 1 if found else 5.0 * 2**attempt
+    return min(max(wait, low), high)
 
 
 def prompt_bound(content: list[dict]) -> int:

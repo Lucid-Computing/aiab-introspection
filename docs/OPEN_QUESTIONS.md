@@ -61,8 +61,8 @@ without recording their values.
    [Python SDK](https://docs.tinfoil.sh/sdk/python-sdk),
    [verification document source](https://github.com/tinfoilsh/tinfoil-python/blob/main/src/tinfoil/client.py).
 
-6. **Latency.** The 2026-09-19 acceptance observed about 13–16 seconds for an
-   allowed request and about 9–11 seconds for a blocked request. These few samples
+6. **Latency.** The 2026-09-19 acceptance observed about 13 to 16 seconds for an
+   allowed request and about 9 to 11 seconds for a blocked request. These few samples
    are a functional check, not a performance characterization. Block mode adds a
    classifier round trip and potentially one retry; current bounds are a ten-second
    attempt and thirty-second request deadline. The runtime owns the single retry
@@ -100,7 +100,7 @@ volume is configured. [Prompt caching](https://docs.tinfoil.sh/sdk/prompt-cachin
    are checked against the same release, code measurement and TLS key before/after
    each request. The live `v0.1.1` deployment passed this verification path on
    2026-09-19. [CLI source](https://github.com/tinfoilsh/tinfoil-cli/blob/v0.18.5/attestation.go),
-   [deployment and approval steps](../deploy/tinfoil/README.md).
+   [deployment and approval steps](../static/deploy/tinfoil/README.md).
 
 9. **Release/runtime acceptance.** The live deployment uses CVM 0.14.9 with
    2 CPUs/8192 MB, measured release `v0.1.1`, and the independently approved image,

@@ -4,6 +4,7 @@
  * the value on. For Code and LLM blocks the fields are declared by the plan; for the
  * fixed blocks they follow from the block kind and its settings.
  */
+import { classifierLabelNames } from "./shape";
 import type { PlanNode } from "./types";
 
 export interface OutputSpec {
@@ -13,7 +14,10 @@ export interface OutputSpec {
 }
 
 const RECORD = [
-  { name: "id", type: "string" },
+  { name: "id", type: "string, stream:batch:offset" },
+  { name: "stream", type: "string" },
+  { name: "batch", type: "integer" },
+  { name: "offset", type: "integer" },
   { name: "agent_id", type: "string" },
   { name: "session_id", type: "string" },
   { name: "ts", type: "string, a time" },
@@ -26,7 +30,13 @@ const ITEM = [
   { name: "record_ids", type: "list of string" },
 ];
 
-function ofType(type: string, fields: Record<string, string>, labels?: string[]): OutputSpec {
+/** `labels` and `contract` are a classifier's: its label names (abstain among them only with a threshold) and which fields the next block is given. */
+function ofType(
+  type: string,
+  fields: Record<string, string>,
+  labels?: string[],
+  contract = { score: true, evidence_ids: true },
+): OutputSpec {
   switch (type) {
     case "LogRecords":
       return { kind: "a list of records", fields: RECORD };
@@ -37,9 +47,9 @@ function ofType(type: string, fields: Record<string, string>, labels?: string[])
         kind: "a list of answers, one per item",
         fields: [
           { name: "item_id", type: "string" },
-          { name: "label", type: labels?.length ? [...labels, "abstain"].join(" | ") : "string" },
-          { name: "score", type: "number, 0 to 1" },
-          { name: "evidence_ids", type: "list of string" },
+          { name: "label", type: labels?.length ? labels.join(" | ") : "string" },
+          ...(contract.score ? [{ name: "score", type: "number, 0 to 1" }] : []),
+          ...(contract.evidence_ids ? [{ name: "evidence_ids", type: "list of string, the item's record ids" }] : []),
         ],
       };
     default:
@@ -54,11 +64,7 @@ export function outputSpec(node: PlanNode): OutputSpec {
     case "combine_logs":
       return ofType("LogRecords", {});
     case "classifier":
-      return ofType(
-        "Classifications",
-        {},
-        node.config.labels.map((l) => l.name),
-      );
+      return ofType("Classifications", {}, classifierLabelNames(node), node.config.output_contract);
     case "run_python":
     case "run_llm":
       return ofType(node.config.output.type, node.config.output.fields);

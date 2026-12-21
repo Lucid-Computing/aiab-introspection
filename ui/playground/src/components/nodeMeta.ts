@@ -7,57 +7,60 @@ import type { NodeType, PlanNode } from "../plan/types";
 export const NODE_META: Record<NodeType, { label: string; blurb: string }> = {
   input_logs: {
     label: "Log Source",
-    blurb: "Fixes which logs the box may read before anything runs, so the audit cannot reach beyond what both parties agreed to.",
+    blurb: "Names the log source and the sessions a run sends to the box. The box keeps only the records of the sessions named here; it does not read the source's name.",
   },
   filter_logs: {
     label: "Filter",
-    blurb: "Keeps only the records that match its rules, or that the model answers yes for.",
+    blurb: "Keeps only the records that match its rules, or that the auditor LLM answers yes for.",
   },
   combine_logs: {
     label: "AND / OR",
-    blurb: "Joins two sets of records by record id.",
+    blurb: "Joins two sets of records by record id. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
+  // One block to a person, "Auditor LLM", in two modes: a classifier node (a label and a
+  // score for each item) and a run_llm node (a free prompt). See plan/ops.ts, LlmMode.
   classifier: {
-    label: "Classifier",
-    blurb: "Asks the model one fixed question about each item and keeps only a label and a score, so nothing the model writes can leave the box.",
+    label: "Auditor LLM",
+    blurb: "Asks the auditor LLM one fixed question about each item and keeps only a label and a score, so nothing the model writes can leave the box.",
   },
   run_python: {
     label: "Code",
     blurb: "Anything plain Python can compute between blocks, in code both parties read and signed; it runs sealed, with no files, network or model.",
   },
   run_llm: {
-    label: "LLM",
-    blurb: "A free model call with your own prompt, for a question the fixed audit cannot ask; its output shape is declared and checked.",
+    label: "Auditor LLM",
+    blurb: "Asks the auditor LLM with your own prompt, for a question a label cannot answer; its output shape is declared and checked.",
   },
   final_report: {
-    label: "Report (old)",
-    blurb: "Names the few numbers that leave the box and the rules that stop one person's session from being singled out.",
+    label: "Report",
+    blurb: "Names the values the box releases as the result of a run. Whole numbers below Min count are released as 0; yes/no values, shares and scores are released as they are.",
   },
   records_report: {
-    label: "Report",
+    label: "Records report",
     blurb: "Says how many records reached it, from how many sessions, of which kinds and when. Ticked, it also releases the records.",
   },
 };
 
 /**
- * A kind as a person sees it: the node types, plus Query format (a Code block the builder
- * writes, see plan/query.ts), and AND and OR (one node type, combine_logs, by its op).
+ * A kind as a person sees it: the node types, plus Query (a Code block the builder writes,
+ * see plan/query.ts), and AND and OR (one node type, combine_logs, by its op). The other
+ * way round, Auditor LLM is one block for two node types (classifier and run_llm).
  */
 export type BlockKind = NodeType | "query" | "and" | "or";
 
 export const BLOCK_META: Record<BlockKind, { label: string; blurb: string }> = {
   ...NODE_META,
   query: {
-    label: "Query format",
-    blurb: "Decides what one model question covers.",
+    label: "Query",
+    blurb: "Cuts the records into items: the texts the auditor LLM is asked about, one at a time.",
   },
   and: {
     label: "AND",
-    blurb: "Keeps the records that are in both A and B.",
+    blurb: "Keeps the records that are in both A and B. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
   or: {
     label: "OR",
-    blurb: "Keeps the records that are in A or in B, each once.",
+    blurb: "Keeps the records that are in A or in B, each once. It joins records, not answers: it cannot read an Auditor LLM block.",
   },
 };
 
@@ -73,8 +76,10 @@ export const SOURCE_OPTIONS: { id: string; label: string }[] = [
   { id: "plant", label: "Plant Logs" },
 ];
 export const sourceLabel = (id: string) => SOURCE_OPTIONS.find((o) => o.id === id)?.label ?? id;
-
-export const MODEL_OPTIONS = ["gpt-oss-safeguard-120b", "gpt-oss-120b", "llama-3.3-70b-instruct", "qwen3-32b"];
+/** In agreement mode the server says which sources it offers (its AIAB_LOG_SOURCES); the list above is the standalone playground's. */
+export function setSourceOptions(list: { id: string; label: string }[]): void {
+  if (list.length) SOURCE_OPTIONS.splice(0, SOURCE_OPTIONS.length, ...list);
+}
 
 /** The one line a block shows under its title: the setting worth seeing without opening it. */
 export function line(n: PlanNode): string {
