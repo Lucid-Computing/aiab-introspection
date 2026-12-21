@@ -28,12 +28,11 @@ services:
         value: dev       # a key submission opens its pull request against this branch
       - key: UI_SESSION_SECRET
         generateValue: true
-      - key: OIDC_ISSUER            # WorkOS login: the environment's AuthKit domain, e.g. https://genuine-breeze-65-staging.authkit.app; none of the three = local accounts only
+      - key: OIDC_ISSUER            # WorkOS login: the environment's AuthKit domain, e.g. https://<environment>.authkit.app; none of the three = local accounts only
         sync: false
       - key: OIDC_CLIENT_ID         # the WorkOS Connect application's client ID
         sync: false
       - key: OIDC_CLIENT_SECRET     # ... and its client secret
-        sync: false
         sync: false
       - key: GITHUB_TOKEN       # fine-grained token or bot token: contents read/write, pull requests read/write
         sync: false
@@ -53,7 +52,7 @@ services:
         sync: false
       - key: LOGGER_KEY         # optional, for the Runs screen: the demo logger's private key (base64)
         sync: false
-      - key: AIAB_LOG_KEY       # optional, for the Logs screen: production's log reader key (LOG_READER_KEY in 1Password); Prod Agent Logs
+      - key: AIAB_LOG_KEY       # optional, for the Logs screen: production's log reader key; Prod Agent Logs
         sync: false
       - key: AIAB_PROXY_KEY     # optional, for the Logs screen: the test proxy's shared key ("tester:<key>" or the key alone); Dev Agent Logs
         sync: false
@@ -65,11 +64,11 @@ services:
         sync: false
       - key: AIAB_PROXY_SERVER_KEY
         sync: false
-      - key: AIAB_SLACK_EXPORT_KEY  # optional, for the Logs screen: opens the committed Slack export bundle (slack-export-bundle in 1Password); Slack Logs
+      - key: AIAB_SLACK_EXPORT_KEY  # optional, for the Logs screen: opens the committed Slack export bundle (ui/data/slack-export.enc); Slack Logs
         sync: false
-      - key: AIAB_GITHUB_EXPORT_KEY  # optional, for the Logs screen: opens the committed GitHub export bundle (github-export-bundle in 1Password); GitHub Logs
+      - key: AIAB_GITHUB_EXPORT_KEY  # optional, for the Logs screen: opens the committed GitHub export bundle (ui/data/github-export.enc); GitHub Logs
         sync: false
-      - key: AIAB_FEEDBACK_EMAIL_TO  # optional, a secret: the #amber-feedback Slack channel's email address; each Feedback entry and post-it note is also mailed there
+      - key: AIAB_FEEDBACK_EMAIL_TO  # optional, a secret: a Slack channel's email address; each Feedback entry and post-it note is also mailed there
         sync: false
       - key: AIAB_SMTP_HOST  # with AIAB_FEEDBACK_EMAIL_TO: the mail server, e.g. smtp.gmail.com (port AIAB_SMTP_PORT, default 587, STARTTLS)
         sync: false

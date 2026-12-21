@@ -50,6 +50,7 @@ oidc: OidcLogin | None = (
         settings.oidc_client_id,  # type: ignore[arg-type]
         settings.oidc_client_secret,  # type: ignore[arg-type]
         admins_file=settings.admins_file,
+        allowed=settings.signin_emails,
         group=settings.oidc_group,
         groups_claim=settings.oidc_groups_claim,
         scopes=settings.oidc_scopes,
@@ -69,6 +70,17 @@ async def lifespan(_: FastAPI):
         print(f"warning: could not archive old agreements: {exc}")
     if oidc is None:
         print("warning: OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET unset; password login only")
+    elif settings.signin_emails is None:
+        print("login: anyone the provider signs in gets in (no UI_LAB_EMAILS, UI_AUDITOR_EMAILS)")
+    else:
+        listed = settings.signin_emails
+        parties = [party for email, party in listed.items() if email != "*"]
+        others = "any other verified email as the auditor" if "*" in listed else "no other"
+        print(
+            f"login: the provider signs in {parties.count('lab')} lab and"
+            f" {parties.count('auditor')} auditor email(s), {others}"
+            " (UI_LAB_EMAILS, UI_AUDITOR_EMAILS)"
+        )
     try:
         moved = proxylogs.adopt_legacy_layout(settings)  # test segments now live in dev/
         if moved:
@@ -759,6 +771,23 @@ def _plan_sessions(plan: Any) -> set[str]:
         return set()
 
 
+def _sort_sessions(sessions: list, by: str, order: str) -> list:
+    """The Logs table in the order its headers ask for, over the whole filtered list. Size
+    is what the Size column shows: a part's bytes on the plant's hub, else the record count;
+    a size not known goes last either way. Started is the first record's time. Ties keep
+    the default order (newest activity first), since the sort is stable."""
+    if by == "started":
+        return sorted(sessions, key=lambda s: s.records[0].time, reverse=order == "desc")
+
+    def size(s: Any) -> int | None:
+        return s.records[0].size if proxylogs.on_hub(s.records) else len(s.records)
+
+    known = [s for s in sessions if size(s) is not None]
+    return sorted(known, key=size, reverse=order == "desc") + [
+        s for s in sessions if size(s) is None
+    ]
+
+
 @app.get("/logs")
 async def logs_page(request: Request) -> Response:
     user = user_of(request)
@@ -783,6 +812,12 @@ async def logs_page(request: Request) -> Response:
     if q:
         needle = q.lower()
         matched = [s for s in matched if needle in s.title.lower()]
+    # A sort chosen by the table's headers; none, or an unknown one, keeps the default order.
+    sort = request.query_params.get("sort", "")
+    sort = sort if sort in ("size", "started") else ""
+    order = "asc" if sort and request.query_params.get("order") == "asc" else "desc"
+    if sort:
+        matched = _sort_sessions(matched, sort, order)
     pages = max(1, -(-len(matched) // LOGS_PAGE_SIZE))
     try:
         page = min(max(1, int(request.query_params.get("page", "1"))), pages)
@@ -814,6 +849,8 @@ async def logs_page(request: Request) -> Response:
         q=q,
         who=who,
         whos=whos,
+        sort=sort,
+        order=order,
         page=page,
         pages=pages,
         recent=LOGS_RECENT,
@@ -1509,6 +1546,8 @@ async def plan_document(request: Request, aid: str) -> Response:
             "issue": view.issue,
             # The log sources this server offers, for the Input filter's choice.
             "sources": [{"id": s.id, "label": s.label} for s in settings.log_sources],
+            # The models the box runs, the pinned one first: the builder offers no other.
+            "models": pv.model_ids(pv.load_trust(settings)),
         }
     )
 

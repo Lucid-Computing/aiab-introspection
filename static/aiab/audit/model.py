@@ -197,6 +197,69 @@ class PinnedModel:
         await self.connection.close()
 
 
+class RoutedModel(PinnedModel):
+    """A model the image lists without a reviewed serving release (baked/models.py). The box
+    reaches it by name through the attested router and checks that each answer names an
+    enclave of that model; requests and answer checks are those of the pinned model."""
+
+    def __init__(self, model: dict, credential: str):
+        self.model, self.credential = model, credential
+        self.connection = RoutedConnection(model["host"], model["id"])
+
+
+class ModelSet:
+    """Every model a plan may name, each with its own attested connection. ``select`` gives
+    the model a node names; used as a model itself, the set is its first one, the pinned
+    model, so the health route and anything that asks for no model see what they did."""
+
+    def __init__(self, models: list[PinnedModel]):
+        self.models = {m.model["id"]: m for m in models}
+        if not models or len(self.models) != len(models):
+            raise AuditError("unapproved_model_binding")
+        self.pinned = models[0]
+
+    @classmethod
+    def of(cls, models: list[dict], credential: str) -> ModelSet:
+        """The set for a list of model settings (models.allowed_models): the first is the
+        pinned model, bound to its reviewed release; the others are routed."""
+        return cls(
+            [PinnedModel(models[0], credential)] + [RoutedModel(m, credential) for m in models[1:]]
+        )
+
+    def select(self, model_id: str) -> PinnedModel:
+        model = self.models.get(model_id)
+        if model is None:
+            raise AuditError("model_unavailable")
+        return model
+
+    @property
+    def model(self) -> dict:
+        return self.pinned.model
+
+    @property
+    def route(self) -> dict:
+        """The pinned model's route, and the enclaves that served each other model so far."""
+        routed = {i: m.route["enclaves"] for i, m in self.models.items() if m is not self.pinned}
+        return {**self.pinned.route, "routed": routed}
+
+    async def start(self):
+        """Attest the router for every model before any of them is used. One that fails
+        fails the start, as the pinned model alone did."""
+        await asyncio.gather(*(m.start() for m in self.models.values()))
+
+    async def check_messages(self, content: list[dict], max_output_tokens: int):
+        await self.pinned.check_messages(content, max_output_tokens)
+
+    def user_budget(self, system: str, max_output_tokens: int) -> int:
+        return self.pinned.user_budget(system, max_output_tokens)
+
+    async def complete(self, content: list[dict], schema: dict, max_output_tokens: int) -> dict:
+        return await self.pinned.complete(content, schema, max_output_tokens)
+
+    async def close(self):
+        await asyncio.gather(*(m.close() for m in self.models.values()))
+
+
 def retry_wait(result, attempt: int) -> float:
     """Seconds to wait after a 429: what Tinfoil's message says, else doubling from 5 s;
     held within RATE_LIMIT_WAIT_SECONDS either way."""

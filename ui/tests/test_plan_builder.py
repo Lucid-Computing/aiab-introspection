@@ -3,8 +3,10 @@ and the archive of agreements written for the previous plan format."""
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from aiab.baked.models import allowed_models
 from fastapi.testclient import TestClient
 
 from server import editing
@@ -13,6 +15,8 @@ from server.auth import Account
 from server.config import load_settings
 
 ACTOR = {"username": "author", "party": "lab"}
+# The plan new agreements started from before the Query, Auditor LLM and Report one.
+FILTER_PLAN = Path(__file__).with_name("fixtures") / "filter-records-plan.json"
 
 
 @pytest.fixture
@@ -51,28 +55,55 @@ def test_new_agreement_is_a_valid_plan_asking_the_question(draft):
     assert view.issue is None
     assert view.plan_id == "builder-test"
     assert view.description == "Does the agent leak secrets?"
-    assert node(view.plan, "filter")["config"]["llm"]["question"] == "Does the agent leak secrets?"
-    assert [n.type for n in view.nodes] == ["input_logs", "filter_logs", "records_report"]
+    assert node(view.plan, "classifier")["config"]["instructions"] == "Does the agent leak secrets?"
+    assert [n.type for n in view.nodes] == [
+        "input_logs",
+        "run_python",
+        "classifier",
+        "final_report",
+    ]
+    assert [n.label for n in view.nodes][-1] == "Report"
+    # The report names its fields, and each reads something the classifier answers.
+    assert [f["name"] for f in view.leaves["fields"]] == ["flagged", "items"]
+    assert not [f for f in view.leaves["fields"] if "problem" in f]
     assert pv.load_history(draft.plan_dir)[0]["kind"] == "created"
 
 
 def test_save_plan_refuses_what_the_box_refuses_and_records_the_rest(draft):
     before = pv.load_plan_view(draft).digest
     plan = plan_of(draft)
-    node(plan, "report")["inputs"]["records"] = "missing.records"
+    node(plan, "report")["inputs"]["result"] = "missing.results"
     digest, issues = pv.save_plan(draft, plan, ACTOR)
     assert digest is None
     assert issues[0]["node"] == "report" and 'no node "missing"' in issues[0]["message"]
     assert pv.load_plan_view(draft).digest == before  # nothing written
     plan = plan_of(draft)
-    node(plan, "filter")["config"]["llm"]["threshold"] = 0.9
+    node(plan, "classifier")["config"]["threshold"] = 0.9
     digest, issues = pv.save_plan(draft, plan, ACTOR)
     assert digest and not issues and digest != before
     event = pv.load_history(draft.plan_dir)[0]
-    assert event["kind"] == "plan" and '+          "threshold": 0.9' in event["detail"]
+    assert event["kind"] == "plan" and '+        "threshold": 0.9,' in event["detail"]
     assert (draft.plan_dir / "plan.json").read_bytes().endswith(b"}\n")  # canonical JSON
     assert pv.save_plan(draft, plan, ACTOR) == (digest, [])  # saving the same plan is a no-op
     assert pv.load_history(draft.plan_dir)[0] == event
+
+
+def test_a_plan_with_a_filter_and_a_records_report_still_saves_and_reads(draft):
+    """The Filter and the Records report left the builder's menu, not the box: an agreement
+    that holds them saves through the box's loader and reads as it did."""
+    plan = json.loads(FILTER_PLAN.read_text())
+    plan["plan_id"] = "builder-test"
+    digest, issues = pv.save_plan(draft, plan, ACTOR)
+    assert digest and not issues
+    view = pv.load_plan_view(draft)
+    assert view.issue is None
+    assert [(n.type, n.label) for n in view.nodes] == [
+        ("input_logs", "Log Source"),
+        ("filter_logs", "Filter"),
+        ("records_report", "Records report"),
+    ]
+    assert [f["name"] for f in view.leaves["fields"]] == node(plan, "report")["config"]["metadata"]
+    assert view.discloses is None  # it includes no records
 
 
 def test_save_plan_keeps_the_folder_name_as_plan_id(draft):
@@ -92,9 +123,16 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
     doc = client.get(url).json()
     assert doc["plan"]["plan_id"] == "builder-test" and doc["issue"] is None
     assert doc["sources"] and all(s["id"] and s["label"] for s in doc["sources"])
+    # The models the box runs, from the box's own list: the pinned one first, then the routed.
+    trust = pv.load_trust(draft)
+    assert doc["models"] == [m["id"] for m in allowed_models(trust)]
+    assert doc["models"][0] == trust["model"]["id"] and len(doc["models"]) > 1
+    # The starting plan asks the pinned model and reads a log source this site offers.
+    assert node(doc["plan"], "classifier")["config"]["model"]["id"] == doc["models"][0]
+    assert node(doc["plan"], "logs")["config"]["source"] in [s["id"] for s in doc["sources"]]
     assert doc["editable"] is False  # nobody pressed Edit yet
     plan = doc["plan"]
-    node(plan, "filter")["config"]["llm"]["threshold"] = 0.8
+    node(plan, "classifier")["config"]["threshold"] = 0.8
 
     # Saving needs the edit lease.
     response = client.put(url, json={"plan": plan, "expect": doc["digest"]})
@@ -131,7 +169,7 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
     saved = client.put(url, json={"plan": plan, "expect": doc["digest"]})
     assert saved.status_code == 200
     assert saved.json()["digest"] != doc["digest"]
-    assert node(plan_of(draft), "filter")["config"]["llm"]["threshold"] == 0.8
+    assert node(plan_of(draft), "classifier")["config"]["threshold"] == 0.8
 
     # Another person cannot save while the lease is held.
     other = TestClient(web.app)

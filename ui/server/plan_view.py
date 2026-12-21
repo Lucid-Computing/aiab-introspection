@@ -28,8 +28,10 @@ from aiab.baked.bundle import (
     restrictions,
     write_certificate,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
+from server import released
 from server.config import Settings
 
 PARTIES: tuple[str, ...] = ("lab", "auditor")
@@ -50,11 +52,12 @@ NODE_LABELS = {
     "input_logs": "Log Source",
     "filter_logs": "Filter",
     "combine_logs": "AND / OR",
-    "classifier": "Classifier",
+    # One block to a person, in two modes (ui/playground/src/plan/ops.ts, LlmMode).
+    "classifier": "Auditor LLM",
     "run_python": "Run Python",
-    "run_llm": "Run LLM",
-    "final_report": "Report (old)",
-    "records_report": "Report",
+    "run_llm": "Auditor LLM",
+    "final_report": "Report",
+    "records_report": "Records report",
 }
 RECORD_FIELD_NAMES = {
     "id": "record id",
@@ -106,6 +109,11 @@ class PlanView:
     def discloses(self) -> str | None:
         return discloses_records(self.plan)
 
+    @property
+    def leaves(self) -> dict | None:
+        """What leaves the box, for the plan and Sign pages (server/released.py)."""
+        return released.for_page(self.plan)
+
 
 def discloses_records(plan: Any) -> str | None:
     """One line for the plan and Sign pages when the plan's Report includes records, the
@@ -143,6 +151,12 @@ def load_trust(settings: Settings) -> dict[str, Any]:
         if trust is not None:
             return trust
     return decode(settings.trust_file.read_bytes())
+
+
+def model_ids(trust: dict[str, Any]) -> list[str]:
+    """The models a plan may name, as the box's own code lists them for this trust file
+    (aiab.baked.models): the pinned model first. Empty for a trust file that pins none."""
+    return [m["id"] for m in allowed_models(trust)] if trust.get("model") else []
 
 
 def agreement_state(
@@ -925,7 +939,7 @@ def new_agreement(
     no history).
 
     The description is optional. From the template, a description given becomes the plan's
-    description and the Filter's yes/no question; without one the baseline plan is kept
+    description and the Auditor LLM's question; without one the baseline plan is kept
     as it is. A copy keeps the plan as it was, with the new name. Returns (errors, id).
     """
     errors: list[str] = []
@@ -959,8 +973,8 @@ def new_agreement(
     plan["title"] = problem.splitlines()[0][:120] if problem else plan_id
     if origin is None and problem:
         for node in plan["nodes"]:
-            if node["type"] == "filter_logs" and node["config"].get("mode") == "llm":
-                node["config"]["llm"]["question"] = problem
+            if node["type"] == "classifier":
+                node["config"]["instructions"] = problem
     path.write_bytes(canonical(plan) + b"\n")
     history = target / HISTORY_FILE
     if history.is_file():
@@ -987,7 +1001,7 @@ SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 
 def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     """The 44-character base64 form of an Ed25519 public key (what trust.json holds), from
-    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as 1Password and
+    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as password managers and
     ssh-keygen print it. Returns (key, None) or (None, why it is neither). The trust file
     itself is never written by the UI: a key changes through a pull request."""
     import base64
@@ -1015,7 +1029,7 @@ def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     except Exception:  # noqa: BLE001 - any decoding or key error means "not a key"
         return None, (
             "that is not an Ed25519 public key: expected the 44-character line ending in =,"
-            " or the ssh-ed25519 line from 1Password"
+            " or the ssh-ed25519 line from your password manager"
         )
     return base64.b64encode(raw).decode(), None
 

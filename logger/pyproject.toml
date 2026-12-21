@@ -3,6 +3,7 @@ name = "aiab-logger"
 version = "0.1.0"
 description = "The logger's side of AIAB: log metadata for the agreement UI, records sealed to the box"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 dependencies = [
     # The box's own sealing code and canonical JSON, and the Tinfoil SDK it pins, so a record
     # is sealed here exactly as the box opens it.
