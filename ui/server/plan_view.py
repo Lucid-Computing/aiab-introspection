@@ -1001,7 +1001,7 @@ SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 
 def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     """The 44-character base64 form of an Ed25519 public key (what trust.json holds), from
-    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as 1Password and
+    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as password managers and
     ssh-keygen print it. Returns (key, None) or (None, why it is neither). The trust file
     itself is never written by the UI: a key changes through a pull request."""
     import base64
@@ -1029,7 +1029,7 @@ def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     except Exception:  # noqa: BLE001 - any decoding or key error means "not a key"
         return None, (
             "that is not an Ed25519 public key: expected the 44-character line ending in =,"
-            " or the ssh-ed25519 line from 1Password"
+            " or the ssh-ed25519 line from your password manager"
         )
     return base64.b64encode(raw).decode(), None
 

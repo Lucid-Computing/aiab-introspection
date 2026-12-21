@@ -214,7 +214,7 @@ enrollment bound to identity, role and the device's key; both parties approving 
 pinning the box measurement; defined reuse rules and compromise recovery; and the
 signer's identity and scope in certificates if per-person attribution is promised (a box
 schema change and a release). Nice to have: hardware-backed keys, a transparency log of
-issued certificates, and more than one approver per party. Tracked in MAC-433.
+issued certificates, and more than one approver per party.
 
 ## Data handling and observable channels
 
