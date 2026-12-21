@@ -80,7 +80,14 @@ def settings(tmp_path, keys, monkeypatch):
 def create(settings, name="auto"):
     errors, aid = pv.new_agreement(settings, {"plan_id": name, "problem": "Leaks?"}, AUDITOR)
     assert not errors
-    return pv.for_agreement(settings, aid)
+    target = pv.for_agreement(settings, aid)
+    # A plan whose Log Source names no session is not signed (sign_hold); name one.
+    path = target.plan_dir / "plan.json"
+    plan = json.loads(path.read_text())
+    source = next(n for n in plan["nodes"] if n["type"] == "input_logs")
+    source["config"]["filter"]["sessions"] = ["s1"]
+    path.write_bytes(canonical(plan) + b"\n")
+    return target
 
 
 def lab_signature_verifies(target, keys):

@@ -110,9 +110,58 @@ class PlanView:
         return discloses_records(self.plan)
 
     @property
+    def hold(self) -> str | None:
+        """Why this site does not sign this version though the box would accept it."""
+        return sign_hold(self.plan)
+
+    @property
+    def caution(self) -> str | None:
+        """What to check before signing; signing stays open."""
+        return sign_caution(self.plan)
+
+    @property
     def leaves(self) -> dict | None:
         """What leaves the box, for the plan and Sign pages (server/released.py)."""
         return released.for_page(self.plan)
+
+
+# The Auditor LLM's prompt in a new agreement made without a description (template/plan.json;
+# the builder's lint.ts holds the same text).
+TEMPLATE_INSTRUCTIONS = "TODO: the behaviour this audit looks for, as a yes/no question"
+
+
+def _nodes(plan: Any) -> list[dict[str, Any]]:
+    nodes = plan.get("nodes") if isinstance(plan, dict) else None
+    return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+
+
+def sign_hold(plan: Any) -> str | None:
+    """Why signing is held back, or None. A run from this site sends only the sessions the
+    Log Source names, and starts no run when it names none (runs.plan_sessions), so a plan
+    that names none could never run. It is held back before anyone signs it."""
+    source = next((n for n in _nodes(plan) if n.get("type") == "input_logs"), None)
+    if source is None:
+        return None  # the box rejects a plan without one; that verdict is shown instead
+    config = source.get("config")
+    flt = config.get("filter") if isinstance(config, dict) else None
+    if isinstance(flt, dict) and flt.get("sessions"):
+        return None
+    return f'Log Source "{source.get("title") or source.get("id")}" has no session ticked'
+
+
+def sign_caution(plan: Any) -> str | None:
+    """A warning for the plan and Sign pages when an Auditor LLM still has the template's
+    placeholder prompt. Signing stays open: the parties may mean to sign it as it is."""
+    for n in _nodes(plan):
+        config = n.get("config")
+        if n.get("type") != "classifier" or not isinstance(config, dict):
+            continue
+        if str(config.get("instructions") or "").strip() == TEMPLATE_INSTRUCTIONS:
+            return (
+                f'Auditor LLM "{n.get("title") or n.get("id")}" still has the template\'s'
+                " placeholder prompt"
+            )
+    return None
 
 
 def discloses_records(plan: Any) -> str | None:
@@ -477,7 +526,14 @@ def write_signature(
             "no certificate: paste the JSON line your root made for this signing key"
             " (sign_digest.py certify)"
         )
-    plan_digest = file_digest(bundle_files(settings.plan_dir))
+    files = bundle_files(settings.plan_dir)
+    try:
+        hold = sign_hold(decode(files[PLAN_FILE]))
+    except (AuditError, KeyError):
+        hold = None  # a plan that does not decode fails the box's own checks
+    if hold:
+        return "invalid", f"not ready to sign: {hold}"
+    plan_digest = file_digest(files)
     trust = load_trust(settings)
     try:
         signing_key = certified_key(parsed, role, trust)
@@ -759,6 +815,8 @@ def lab_sign(
         return "error", f"the plan does not load ({type(exc).__name__})"
     if view.issue:
         return "error", f"the box would reject this plan ({view.issue})"
+    if view.hold:
+        return "error", f"not ready to sign: {view.hold}"
     if shown_digest is not None and shown_digest != view.digest:
         return "error", "the plan changed since this page was loaded; check it and sign again"
     # A signature under a rotated root no longer verifies, so it is not "ok" and is re-made.
@@ -896,6 +954,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": view.public_keys,
                     "error": None,
                     "issue": view.issue,
+                    "hold": view.hold,
                 }
             )
         except Exception as exc:  # noqa: BLE001 - one broken folder must not hide the others
@@ -911,6 +970,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": {},
                     "error": str(exc),
                     "issue": None,
+                    "hold": None,
                 }
             )
     return rows

@@ -217,7 +217,9 @@ def test_a_plant_session_is_sent_to_the_box_as_the_plant_wrote_it(client, tmp_pa
     assert started["records"] == rows and "from Plant Logs, 4 records" in started["label"]
 
 
-def test_sign_page_is_two_things_per_party_sign_and_the_root_key(client, tmp_path):
+def test_sign_page_is_two_things_per_party_sign_and_the_root_key(client, tmp_path, monkeypatch):
+    # The fixture's Log Source names no session, which holds signing back (sign_hold).
+    monkeypatch.setattr(ui.pv, "sign_hold", lambda plan: None)
     (tmp_path / "agreements/bio/signatures/lab.sig").unlink()  # the fixture is already signed
     html = client.get("/a/bio/sign").text
     assert '<script src="/assets/sign.js" defer></script>' in html
@@ -297,10 +299,12 @@ def test_past_runs_are_filtered_and_paged(client, tmp_path, monkeypatch):
 
 
 def test_sign_is_one_step_from_the_plan_and_the_list_and_the_sign_screen_is_the_fallback(
-    client, tmp_path
+    client, tmp_path, monkeypatch
 ):
     """Sign on the plan and agreements pages signs in the browser when its key is trusted;
     only a browser that is not set up lands on the Sign screen, told what is missing."""
+    # The fixture's Log Source names no session, which holds signing back (sign_hold).
+    monkeypatch.setattr(ui.pv, "sign_hold", lambda plan: None)
     (tmp_path / "agreements/bio/signatures/lab.sig").unlink()  # the fixture is already signed
     plan = client.get("/a/bio/plan").text
     assert '<script src="/assets/sign.js" defer></script>' in plan
