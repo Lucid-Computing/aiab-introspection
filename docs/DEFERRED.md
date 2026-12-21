@@ -1,7 +1,7 @@
 # Deferred (do not build now; keep interfaces open)
 
 These protections remain outside version 1. They come from the design's red-team
-review ([plan §10](archive/aiab-plan.md#10-deferred-do-not-build-now--keep-interfaces-open)).
+review.
 Where an interface is mentioned, keep it stable so the item can be added later.
 The implemented checkpoint and adversarial demonstration illustrate these gaps;
 they do not supply trusted coverage, durable history, or formal leakage protection.

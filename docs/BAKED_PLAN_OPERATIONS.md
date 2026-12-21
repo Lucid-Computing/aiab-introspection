@@ -111,6 +111,9 @@ uv run python -m aiab.baked.check ../plan
 make check
 ```
 
+The committed `plan/` carries signatures from before certificates (1 Nov 2026), so the
+check reports `invalid_certificate` on it until it is re-signed as above.
+
 The demo uses the existing two locally provisioned test-role keys; it does not
 establish independent institutional approval. Production parties keep their own keys.
 
@@ -135,7 +138,8 @@ PYTHONPATH=static static/.venv/bin/python static/deploy/tinfoil/audit/release.py
 
 Run from a clean pushed checkout. Use a fresh release tag and output directory.
 `release.yml` runs the same procedure on a push to `production`, `staging` or `dev` that
-touches `static/` or `.dockerignore`. No provider admin credential is installed in CI.
+touches `static/` or `.dockerignore`. CI holds Lucid's Tinfoil control-plane key
+(`TINFOIL_API_KEY`) for `release.yml` only; see [BRANCHES_AND_RELEASE.md](BRANCHES_AND_RELEASE.md).
 
 ## Submit input and get a report
 

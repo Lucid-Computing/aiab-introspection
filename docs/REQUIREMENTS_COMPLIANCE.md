@@ -54,7 +54,7 @@ report key, public-source licensing and UI integration remain outstanding.
 
 | ID | Required behavior | Current status and evidence | Remaining acceptance |
 |---|---|---|---|
-| B1 | Execute only jointly signed content; open-source inspectable image | **Partial.** Signature/AST admission and image pins enforced; reproducible image build and release measurements. Source repository and runtime image are private. Public config alone is not open source. | Publish a reviewed, licensed executor source/build artifact and make image review available to both parties; reproduce the published digest from that source. Do not expose credentials, production logs or unrelated private repository history. |
+| B1 | Execute only jointly signed content; open-source inspectable image | **Partial.** Signature/AST admission and image pins enforced; reproducible image build and release measurements. Source repository is public (Apache-2.0). The runtime image is not yet reproducible from public source. | Publish a reviewed, licensed executor source/build artifact and make image review available to both parties; reproduce the published digest from that source. Do not expose credentials, production logs or unrelated private repository history. |
 | B2 | Verify Merkle logger signature/hash chain on each batch | **Partial.** Real cryptography for the authorized synthetic export protocol; no unsigned bypass. Each submission is final. | Native signature/checkpoint adapter and real signed fixtures, including tampered/incomplete batches. Viewer JSONL exports alone contain no such native integrity proof. |
 | B3 | Signed query, constrained output, enclave-signed report, multi-prompt query | **Implemented in baseline.** Whole text crosses prompts; actual distributed-evidence live case. Report binds run, boot, input, plan and policy. | Extend the report version deliberately for selection, agent and appeal evidence; preserve validation and privacy constraints. |
 | B4 | Attested confidential CPU and GPU; protected CPU-GPU communication | **Implemented for the reviewed distributed architecture, subject to its trust dependencies.** CPU Tinfoil CVM verifies separate inference enclave before text transmission; pinned TLS plus provider confidential GPU environment. Host is AMD SEV-SNP, not a claim of Intel TDX. | Keep verification on every approved model route, reject changed release/key and no-CC configurations; audit provider proof coverage. Network-distributed CPU/GPU introduces two enclaves and a network dependency, not literally one VM. |
@@ -110,8 +110,8 @@ trusted observer and binding to the run/resources it covers.
    counts, crash-safe enforcement and schema-limited final disposition. Complete
    encryption and verified erasure only after choosing a supportable CPU/GPU
    lifecycle. Test replay, restart, expiry, scope widening and partial cleanup.
-5. **Publish and integrate.** Prepare licensed, sanitized public executor source and
-   reproducible build; connect the other owners' actual UI/logger. UI must not receive
+5. **Publish and integrate.** The executor source is public under Apache-2.0; publish a
+   reproducible build from it; connect the other owners' actual UI/logger. UI must not receive
    raw logs unless the agreement permits it. Exercise independently held party keys.
 6. **Full acceptance deployment.** Run the single-classifier regression suite and
    real confidential multi-model/agent/filter/appeal/cleanup cases; archive signed
@@ -119,7 +119,7 @@ trusted observer and binding to the run/resources it covers.
    Keep the overall status incomplete until every row has matching evidence.
 
 Missing inputs: UI implementation repository/branch; native logger's proof format,
-trusted public key and signed valid/invalid fixtures; intended source license;
+trusted public key and signed valid/invalid fixtures;
 provider evidence/control for erasure. Additional model endpoints must be discovered
 and verified, not mocked as multiple models. These external dependencies do not
 excuse the remaining application implementation listed above.
