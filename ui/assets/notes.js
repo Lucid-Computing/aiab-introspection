@@ -34,6 +34,7 @@
   var focus = (location.hash.match(/^#note=([0-9a-f]{12})$/) || [])[1] || null;
   var layer = document.createElement("div");
   layer.className = "notes-layer";
+  layer.setAttribute("data-live-own", "");  // a background refresh (live.js) leaves the notes
   main.appendChild(layer);
   var notes = [], hidden = false, placing = false, draft = null;
   try { hidden = localStorage.getItem("aiab-notes-hidden") === "1"; } catch (e) { /* none */ }

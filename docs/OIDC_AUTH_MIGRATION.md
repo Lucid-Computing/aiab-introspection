@@ -31,10 +31,10 @@ WorkOS team (*Lucid Cloud*) has a project **AIAB** with one environment, **Stagi
 
 | | |
 | --- | --- |
-| Environment | `environment_01M6EJ1MVZ6B0QJHMQCAF6962F` (AIAB › Staging) |
-| Issuer (`OIDC_ISSUER`) | `https://genuine-breeze-65-staging.authkit.app` |
-| Connect application | *AIAB agreement UI*, `app_01M6FQ1CJZRVA6H5VMB12ZZM05`, OAuth, first-party, confidential |
-| Client ID (`OIDC_CLIENT_ID`) | `client_01M6FQ1CJYMY24Y68WSY0SG9KP` |
+| Environment | AIAB › Staging (its ID is in the WorkOS dashboard) |
+| Issuer (`OIDC_ISSUER`) | the environment's AuthKit domain, `https://<environment>.authkit.app` |
+| Connect application | *AIAB agreement UI*, OAuth, first-party, confidential |
+| Client ID (`OIDC_CLIENT_ID`) | that application's client ID, from the dashboard |
 | Redirect URIs | `https://aiab-ui-dev.onrender.com/login/callback`, `https://aiab-ui-latest.onrender.com/login/callback`, `http://localhost:8097/login/callback` |
 | Client secret (`OIDC_CLIENT_SECRET`) | a credential of that application, made in the dashboard (shown once) |
 
@@ -59,8 +59,7 @@ start for names not yet in the file)
 makes a local password account; it logs in through the password form under the WorkOS
 button. In WorkOS: *Users › Create user* with an email and a password (or the `createUser`
 operation); they are the auditor unless the email is in `admins.json`. One such user
-exists already:
-`jonathan.ng+aiab-demo@lucidcomputing.ai`, auditor, made for the end-to-end test.
+exists already: an auditor made for the end-to-end test.
 
 Production: only Staging exists in the AIAB project. A production environment is a
 separate WorkOS object with its own AuthKit domain, Connect application and credential,
@@ -104,17 +103,14 @@ not cover, so keep the list short and known.
 
 Laptops work without WorkOS settings: `make account` and the password form are the local
 default. A developer who wants the real login locally puts the three settings in `ui/.env`
-and runs the UI on port 8097, whose redirect URI is registered (`make serve PORT=8097`;
+and runs the UI on port 8097, whose redirect URI is registered (`make dev PORT=8097`;
 the Makefile's default is 8090). Tested that way on 2026-11-03: sign-in with
 the demo user, code exchange with PKCE and `client_secret_basic`, ID token check, cookie,
 Log out.
 
-## 4. The Clerk application
+## 4. Clerk
 
-Before settling on WorkOS, a Clerk application was created to try the hosted alternative:
-*AIAB agreement UI*, `app_3LXuiIYb6yGh6zBtynTJyvhp2CG`, in Jonathan's Clerk workspace,
-with one user (`jonathan`). It is not used by anything. Delete it from
-the Clerk dashboard once this change is merged.
+Before settling on WorkOS, a Clerk application was tried as the hosted alternative. Nothing uses it.
 
 ## What to know about the design
 
@@ -127,6 +123,14 @@ the Clerk dashboard once this change is merged.
   whether they are the lab (listed) or the auditor (everyone else). Anyone WorkOS signs
   in gets in. The UI's operator controls the split without touching WorkOS. A provider that puts groups in the ID token (Okta) can add a second
   gate with `OIDC_GROUP`; WorkOS cannot, its JWT templates only reach access tokens.
+- **The email lists close sign-in.** With `UI_LAB_EMAILS` or `UI_AUDITOR_EMAILS` set on a
+  service, the provider signs in the listed addresses, each as the party of its list, and
+  only when the ID token carries `email_verified: true`; `admins.json` is then not read.
+  With `UI_AUDITOR_EMAILS` unset, any other verified address gets in as the auditor; with
+  it set, even empty, any other address is refused. The lists are per service, so one image serves services with different people.
+  Not yet checked against a real WorkOS ID token: WorkOS's examples show the claim, and a
+  provider that leaves it out gets every sign-in refused with a message that says so. See
+  `ui/README.md`, "Login".
 - **The flow.** Authorization code with PKCE. `/login/start` makes a state, a nonce and a
   PKCE verifier, seals them in a ten-minute signed cookie, and sends the browser to the
   provider. `/login/callback` requires the state to match that cookie, exchanges the code

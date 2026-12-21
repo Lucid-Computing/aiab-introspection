@@ -50,6 +50,7 @@ oidc: OidcLogin | None = (
         settings.oidc_client_id,  # type: ignore[arg-type]
         settings.oidc_client_secret,  # type: ignore[arg-type]
         admins_file=settings.admins_file,
+        allowed=settings.signin_emails,
         group=settings.oidc_group,
         groups_claim=settings.oidc_groups_claim,
         scopes=settings.oidc_scopes,
@@ -69,6 +70,17 @@ async def lifespan(_: FastAPI):
         print(f"warning: could not archive old agreements: {exc}")
     if oidc is None:
         print("warning: OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET unset; password login only")
+    elif settings.signin_emails is None:
+        print("login: anyone the provider signs in gets in (no UI_LAB_EMAILS, UI_AUDITOR_EMAILS)")
+    else:
+        listed = settings.signin_emails
+        parties = [party for email, party in listed.items() if email != "*"]
+        others = "any other verified email as the auditor" if "*" in listed else "no other"
+        print(
+            f"login: the provider signs in {parties.count('lab')} lab and"
+            f" {parties.count('auditor')} auditor email(s), {others}"
+            " (UI_LAB_EMAILS, UI_AUDITOR_EMAILS)"
+        )
     try:
         moved = proxylogs.adopt_legacy_layout(settings)  # test segments now live in dev/
         if moved:
@@ -1459,6 +1471,8 @@ async def plan_document(request: Request, aid: str) -> Response:
             "issue": view.issue,
             # The log sources this server offers, for the Input filter's choice.
             "sources": [{"id": s.id, "label": s.label} for s in settings.log_sources],
+            # The models the box runs, the pinned one first: the builder offers no other.
+            "models": pv.model_ids(pv.load_trust(settings)),
         }
     )
 

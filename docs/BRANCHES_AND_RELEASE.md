@@ -4,16 +4,20 @@ How a change travels from the agreement UI to the running box, and which branch 
 
 ## Branches
 
-| Branch | Holds | Changed by |
-| --- | --- | --- |
-| `master` | development of the box (`static/`), the UI (`ui/`), docs | ordinary commits and pull requests |
-| `ui-design` | UI work until it is merged into `master` | the UI developer |
-| `production` | what the image is built from: `static/` and `trust.json`, plus the agreement drafts in `agreements/` | three ways, below |
+A change travels `dev` → `master` → `production`.
 
-Nothing is deployed from `master`. `production` only moves in three ways:
+| Branch | Holds | Changed by | A push starts |
+| --- | --- | --- | --- |
+| `dev` | the default branch, where work lands | pull requests | `release.yml` for the dev box when `static/**` or `.dockerignore` changes; `build-ui-image.yml` for the dev UI on Render when `ui/**` (or box code the UI bundles) changes; `build-logger-image.yml` when `logger/**` changes |
+| `master` | `dev` once a change is confirmed | a merge of `dev` ("Merge dev into master: ...") | nothing is deployed from `master` |
+| `production` | what the live box and the production UI are built from: `static/` and `trust.json` | a merge of `master`, or a keys pull request (below) | `release.yml` when `static/**` or `.dockerignore` changes; `build-ui-image.yml` when `ui/**` changes |
+
+The workflows also name a `staging` branch; it does not exist at present.
+
+`production` only moves in three ways:
 
 1. **Agreement drafts** (`agreements/<name>/`): they live on the UI server's disk only and are git-ignored; nothing reaches GitHub. Several people edit them in the same UI, and a save made from an older version is refused rather than overwriting a newer one. (Decided 24 Oct 2026; `AIAB_PUSH_DRAFTS=1` still pushes drafts to the checkout's branch for anyone who wants that backup.) A signed agreement is run from the Runs screen: the run sends the folder, signatures included, to the box with the records. No plan is ever baked or merged (decided 1 Nov 2026).
-2. **A party's root key** (`static/aiab/baked/trust.json`): when a party submits a new root public key on the Sign screen, the UI opens a pull request `keys/<party>-…` against `production` that changes only that file. `approve-keys.yml` checks it is well-formed and that nothing else changed, merges it and starts `release.yml`: the root reaches the box only inside a new measured image, because the box verifies every run's certificates against the roots built into it. The keys that sign plans are not in the file: a party certifies a signing key with its root (`sign_digest.py certify`) and the certificate travels with each signature, so a new signing key, including a new browser key, needs no pull request and no release (MAC-432, 9 Nov 2026). A root changes rarely: when it is lost or exposed, or to revoke every key it certified. Decided 24 Oct 2026 by Teddy: no human merge for now; when a real auditor is on board, require the other party's review of that file.
+2. **A party's root key** (`static/aiab/baked/trust.json`): when a party submits a new root public key on the Sign screen, the UI opens a pull request `keys/<party>-…` against `production` that changes only that file. `approve-keys.yml` checks it is well-formed and that nothing else changed, merges it and starts `release.yml`: the root reaches the box only inside a new measured image, because the box verifies every run's certificates against the roots built into it. The keys that sign plans are not in the file: a party certifies a signing key with its root (`sign_digest.py certify`) and the certificate travels with each signature, so a new signing key, including a new browser key, needs no pull request and no release (since 9 Nov 2026). A root changes rarely: when it is lost or exposed, or to revoke every key it certified. Decided 24 Oct 2026 by Teddy: no human merge for now; when a real auditor is on board, require the other party's review of that file.
 3. **Box code** (`static/`): merged from `master` when a change is confirmed, like cutting a release.
 
 ## From a merge on `production` to the live box

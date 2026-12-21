@@ -2,15 +2,41 @@ import { describe, expect, it, vi } from "vitest";
 import { flowToPlan, planToFlow } from "./graph";
 import { completeLayout } from "./layout";
 import { lintPlan, pythonIssues } from "./lint";
-import { addNode, connect, deleteNodes, renameInput, renameNode, renameOutput } from "./ops";
-import { blockPython } from "./python";
+import {
+  addNode,
+  cannotAdd,
+  connect,
+  deleteNodes,
+  llmMode,
+  MODELS,
+  narrowing,
+  renameInput,
+  renameNode,
+  renameOutput,
+  setLlmMode,
+  setModels,
+  updateNode,
+} from "./ops";
 import { addQuery, isQuery, parseQuery, QUERY_OUTPUT, queryCode, queryLine } from "./query";
 import { SAMPLE_SOURCES, deployedSample, samplePlan } from "./samples";
 import deployedPlan from "../../../../plan/plan.json";
 import { classificationShape, describeNode, describeOutput, reportShape } from "./shape";
-import type { Plan } from "./types";
+import { aggregateMeaning, pathMeaning, released } from "./released";
+import releasedCases from "./fixtures/released.json";
+import { BLOCK_META, kindOf } from "../components/nodeMeta";
+import { type Plan, PlanSchema } from "./types";
 import { validatePlan } from "./validate";
-import { exportJson, jsonToPlan, linesOf, planToJson } from "./json";
+import { exportJson, jsonToPlan, linesOf, nodeToJson, planToJson } from "./json";
+import { outputSpec } from "./spec";
+
+// Two plans that live outside this folder. They are read when the tests run, not imported:
+// the site's image build type-checks this folder without the rest of ui/ (ui/Dockerfile).
+const outside = import.meta.glob<unknown>(
+  ["../../../server/template/plan.json", "../../../tests/fixtures/filter-records-plan.json"],
+  { eager: true, import: "default" },
+);
+const startingPlan = outside["../../../server/template/plan.json"];
+const filterRecordsPlan = outside["../../../tests/fixtures/filter-records-plan.json"];
 
 const samples = SAMPLE_SOURCES.map((s) => [s.key, samplePlan(s.key)] as const);
 const simple = () => samplePlan("simple");
@@ -483,7 +509,7 @@ describe("new blocks", () => {
   });
 });
 
-describe("Query format block (a Run Python node the builder writes)", () => {
+describe("Query block (a Run Python node the builder writes)", () => {
   const code = (c: string) => ({ ...addNode(simple(), "run_python").plan.nodes.at(-1)!, config: { code: c, output: QUERY_OUTPUT } }) as Plan["nodes"][number];
 
   it("round trips its two settings through the marker line", () => {
@@ -516,7 +542,7 @@ describe("Query format block (a Run Python node the builder writes)", () => {
     const b = addQuery(a.plan);
     expect([a.id, b.id]).toEqual(["query", "query_2"]);
     const n = b.plan.nodes.find((x) => x.id === b.id)!;
-    expect(n).toMatchObject({ type: "run_python", title: "Query format 2", config: { output: QUERY_OUTPUT } });
+    expect(n).toMatchObject({ type: "run_python", title: "Query 2", config: { output: QUERY_OUTPUT } });
     expect(parseQuery(n)).toEqual({ per: "session", window: 8 });
     expect(queryLine(parseQuery(n)!)).toBe("per session · 8 records per question");
     expect(queryLine({ per: "record", window: 8 })).toBe("per record");
@@ -538,10 +564,11 @@ describe("Query format block (a Run Python node the builder writes)", () => {
     // The plan file is unchanged in format: it survives the JSON round trip as a Run Python node.
     const back = mustParse(planToJson(r2.plan));
     expect(parseQuery(back.nodes.find((n) => n.id === id)!)).toEqual({ per: "session", window: 8 });
-    const py = blockPython(r2.plan, r2.plan.nodes.find((n) => n.id === id)!);
-    expect(py).toContain(`INPUT = {\n    "${logs}": "LogRecords",\n}`);
-    expect(py).toContain('"type": "Items"');
-    expect(py).toContain("# query-format per=session window=8\n");
+    // The pane shows the block as the plan file holds it: the code the box runs is in it.
+    const shown = JSON.parse(nodeToJson(back.nodes.find((n) => n.id === id)!));
+    expect(shown.inputs).toEqual({ [logs]: `${logs}.records` });
+    expect(shown.config.output.type).toBe("Items");
+    expect(shown.config.code).toBe(queryCode({ per: "session", window: 8 }));
   });
 
   it("lint says so when the code no longer matches its settings", () => {
@@ -553,26 +580,87 @@ describe("Query format block (a Run Python node the builder writes)", () => {
   });
 });
 
-describe("the wrapper as Python", () => {
-  it("shows only what connects to what", async () => {
-    const { planPython } = await import("./python");
-    const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
-    let plan = addNode(validatePlanOrThrow(base), "input_logs").plan;
-    const cls = addNode(plan, "classifier");
-    plan = cls.plan;
-    const rep = addNode(plan, "final_report");
-    plan = rep.plan;
-    const ids = plan.nodes.map((n) => n.id);
-    const c1 = connect(plan, { source: ids[0], target: ids[1], targetHandle: "items" });
-    if (!c1.ok) throw new Error(c1.message);
-    const c2 = connect(c1.plan, { source: ids[1], target: ids[2], targetHandle: "result" });
-    if (!c2.ok) throw new Error(c2.message);
-    const text = planPython(c2.plan);
-    expect(text).toContain(`from blocks import ${ids.join(", ")}`);
-    expect(text).toContain(`records = ${ids[0]}()`);
-    expect(text).toContain(`results = ${ids[1]}(items=records)`);
-    expect(text).toContain(`${ids[2]}(result=results)`);
-    expect(text).not.toContain("SETTINGS");
+describe("what the builder says about the box", () => {
+  const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
+  const load = (raw: unknown): Plan => {
+    const r = validatePlan(raw);
+    if (!r.ok) throw new Error(r.issues[0].message);
+    return r.plan;
+  };
+
+  it("the block in the plan file is the node, keys sorted, nothing added", () => {
+    const plan = load(startingPlan);
+    for (const n of plan.nodes) {
+      const text = nodeToJson(n);
+      expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(n)));
+      expect(planToJson(plan)).toContain(text.replace(/^/gm, "    "));
+    }
+  });
+
+  it("abstain is among a label block's answers only with a threshold, as in the box", () => {
+    const plan = load(startingPlan);
+    const c = plan.nodes.find((n) => n.type === "classifier")!;
+    if (c.type !== "classifier") throw new Error("expected a classifier");
+    const label = (n: Plan["nodes"][number]) => outputSpec(n).fields.find((f) => f.name === "label")!.type;
+    expect(label(c)).toBe("positive | negative | abstain");
+    const { threshold: _none, ...rest } = c.config;
+    expect(label({ ...c, config: rest })).toBe("positive | negative");
+  });
+
+  it("the next block is given the score and the record ids only when the plan says so", () => {
+    const plan = load(startingPlan);
+    const c = plan.nodes.find((n) => n.type === "classifier")!;
+    if (c.type !== "classifier") throw new Error("expected a classifier");
+    const names = (n: Plan["nodes"][number]) => outputSpec(n).fields.map((f) => f.name);
+    expect(names(c)).toEqual(["item_id", "label", "score", "evidence_ids"]);
+    expect(names({ ...c, config: { ...c.config, output_contract: { score: false, evidence_ids: false } } })).toEqual([
+      "item_id",
+      "label",
+    ]);
+  });
+
+  it("a record has the fields the box gives plan code, with its place in the log", () => {
+    const logs = load(startingPlan).nodes.find((n) => n.type === "input_logs")!;
+    expect(outputSpec(logs).fields.map((f) => f.name)).toEqual([
+      "id",
+      "stream",
+      "batch",
+      "offset",
+      "agent_id",
+      "session_id",
+      "ts",
+      "kind",
+      "content",
+    ]);
+  });
+
+  it("warns when a free prompt does not name an input, which the box would then never send", () => {
+    let plan = addNode(addNode(validatePlanOrThrow(base), "input_logs").plan, "run_llm").plan;
+    const [logs, llm] = plan.nodes.map((n) => n.id);
+    const c = connect(plan, { source: logs, target: llm, targetHandle: "__new__" });
+    if (!c.ok) throw new Error(c.message);
+    plan = c.plan;
+    const name = Object.keys(plan.nodes[1].inputs)[0];
+    const unsent = (p: Plan) => lintPlan(p).filter((i) => /is never sent it/.test(i.message));
+    expect(unsent(plan).map((i) => [i.severity, i.nodeId])).toEqual([["warning", llm]]);
+    const named = updateNode(plan, llm, (n) =>
+      n.type === "run_llm" ? { ...n, config: { ...n.config, user_prompt: `Read this: {{${name}}}` } } : n,
+    );
+    expect(unsent(named)).toEqual([]);
+  });
+
+  it("a time window on an old Log Source is said to be unused unless the box would check it", () => {
+    const logs = load(startingPlan).nodes.find((n) => n.type === "input_logs")!;
+    if (logs.type !== "input_logs") throw new Error("expected a Log Source");
+    const scoped = (input_scope: typeof logs.config.input_scope) => narrowing({ ...logs, config: { ...logs.config, input_scope } });
+    expect(narrowing(logs)).toEqual([]);
+    expect(scoped({ agents: [], window_start: "2026-01-01T00:00:00Z", window_end: "2026-02-01T00:00:00Z" })[0]).toMatch(
+      /the box does not use it/,
+    );
+    expect(scoped({ agents: ["a"], window_start: "2026-01-01T00:00:00Z", window_end: "2026-02-01T00:00:00Z" })).toEqual([
+      "agents",
+      "a time window",
+    ]);
   });
 });
 
@@ -581,3 +669,265 @@ function validatePlanOrThrow(p: Plan): Plan {
   if (!r.ok) throw new Error(r.issues[0]?.message);
   return r.plan;
 }
+
+describe("the models the box runs", () => {
+  const withModel = (model: string) => {
+    const { plan, id } = addNode(simple(), "run_llm");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    if (node.type !== "run_llm") throw new Error();
+    node.config.model.id = model;
+    return { plan, id };
+  };
+  /** The model errors on one block; the sample's own blocks name the real pinned model. */
+  const modelErrors = (plan: Plan, id: string) =>
+    lintPlan(plan)
+      .filter((i) => i.nodeId === id && i.severity === "error" && /model "/.test(i.message))
+      .map((i) => i.message);
+
+  it("standalone, only the pinned model is known: new blocks name it and any other is an error", () => {
+    const pinned = MODELS[0];
+    expect(MODELS).toEqual([pinned]);
+    const { plan, id } = addNode(simple(), "classifier");
+    const node = plan.nodes.find((n) => n.id === id)!;
+    expect(node.type === "classifier" && node.config.model.id).toBe(pinned);
+    expect(modelErrors(plan, id)).toEqual([]);
+    const other = withModel("another-model");
+    expect(modelErrors(other.plan, other.id)).toEqual([
+      `${other.id}: model "another-model" is not the pinned model (${pinned})`,
+    ]);
+  });
+
+  it("follows the list the server sends: its models pass, others are refused, the first is the default", () => {
+    const before = [...MODELS];
+    try {
+      setModels(["pinned-here", "routed-a", "routed-b"]);
+      expect(MODELS).toEqual(["pinned-here", "routed-a", "routed-b"]);
+      const fresh = addNode(simple(), "run_llm");
+      const node = fresh.plan.nodes.find((n) => n.id === fresh.id)!;
+      expect(node.type === "run_llm" && node.config.model.id).toBe("pinned-here"); // the pinned one stays the default
+      const listed = withModel("routed-b");
+      expect(modelErrors(listed.plan, listed.id)).toEqual([]);
+      const other = withModel("gpt-oss-120b");
+      expect(modelErrors(other.plan, other.id)).toEqual([
+        `${other.id}: model "gpt-oss-120b" is not one of the box's models (pinned-here, routed-a, routed-b)`,
+      ]);
+      expect(validatePlan(other.plan).ok).toBe(true); // it still opens; only the lint marks it
+      setModels(undefined); // a server that says nothing changes nothing
+      setModels([]);
+      expect(MODELS).toEqual(["pinned-here", "routed-a", "routed-b"]);
+    } finally {
+      setModels(before);
+    }
+  });
+});
+
+describe("blocks that left the rail: Filter, Code and the Records report", () => {
+  it("a plan with a Filter and a Records report still loads valid, with no new warning", () => {
+    const base = { version: "aiab-plan-ir/v0", plan_id: "t", title: "", limits: {}, nodes: [] } as unknown as Plan;
+    let plan = addNode(validatePlanOrThrow(base), "input_logs").plan;
+    plan = addNode(plan, "filter_logs").plan;
+    plan = addNode(plan, "records_report").plan;
+    const filter = plan.nodes.find((n) => n.type === "filter_logs")!;
+    if (filter.type !== "filter_logs" || filter.config.mode !== "rules") throw new Error("expected a rules Filter");
+    filter.config.rules = [{ field: "content", op: "contains", value: "rm -rf", case_sensitive: false }];
+    for (const edge of [
+      { source: "logs", target: "filter" },
+      { source: "filter", target: "report" },
+    ]) {
+      const r = connect(plan, edge);
+      if (!r.ok) throw new Error(r.message);
+      plan = r.plan;
+    }
+    expect(plan.nodes.map((n) => [n.type, n.title])).toEqual([
+      ["input_logs", "Log Source"],
+      ["filter_logs", "Filter"],
+      ["records_report", "Records report"],
+    ]);
+    expect(validatePlan(plan).ok).toBe(true);
+    expect(lintPlan(plan)).toEqual([]);
+    // The JSON round trip keeps both nodes as they are.
+    const back = mustParse(planToJson(plan));
+    expect(back).toEqual(plan);
+    expect(lintPlan(back)).toEqual([]);
+    // One report per plan, whichever kind it is.
+    expect(cannotAdd(plan, "final_report")).toBe("A plan has one report");
+    expect(cannotAdd(plan, "records_report")).toBe("A plan has one report");
+    expect(cannotAdd(plan, "filter_logs")).toBeNull();
+  });
+
+  it("Code and Report (final_report) keep loading from the samples, under their new names", async () => {
+    const { NODE_META, BLOCK_META } = await import("../components/nodeMeta");
+    expect(NODE_META.final_report.label).toBe("Report");
+    expect(NODE_META.records_report.label).toBe("Records report");
+    expect(NODE_META.run_python.label).toBe("Code");
+    expect(NODE_META.filter_logs.label).toBe("Filter");
+    expect(BLOCK_META.query.label).toBe("Query");
+    expect(samplePlan("multi-step").nodes.some((n) => n.type === "run_python")).toBe(true);
+    expect(samplePlan("simple").nodes.some((n) => n.type === "final_report")).toBe(true);
+  });
+});
+
+describe("what leaves the box", () => {
+  // The same cases, with the same expected text, are checked against the agreement UI's
+  // copy of these rules (ui/tests/test_released.py).
+  it.each(releasedCases.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    expect(released(PlanSchema.parse(c.plan))).toEqual(c.expect);
+  });
+
+  it("a plan without a report releases nothing", () => {
+    expect(released(deleteNodes(simple(), ["report"]))).toBeNull();
+  });
+
+  it("a field's source is offered in plain words, and the plan keeps the path", () => {
+    const classifier = samplePlan("simple").nodes.find((n) => n.type === "classifier")!;
+    expect(pathMeaning(classifier, "any.physics_research")).toBe("true if any item got the label physics_research");
+    expect(pathMeaning(classifier, "count")).toBe("number of items judged");
+    expect(pathMeaning(classifier, "proportion.other")).toBe("share of items labelled other, 0 to 1");
+    expect(pathMeaning(classifier, "max_score")).toBe("highest score of any item, 0 to 1");
+    expect(aggregateMeaning("count.a.b")).toBeNull();
+    expect(aggregateMeaning("evidence")).toBeNull();
+  });
+});
+
+describe("Auditor LLM: one block to a person, two node types in the plan file", () => {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(sorted)
+      : x && typeof x === "object"
+        ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted((x as Record<string, unknown>)[k])]))
+        : x;
+  const text = (x: unknown) => JSON.stringify(sorted(x));
+  const load = (raw: unknown) => mustParse(JSON.stringify(raw));
+  const saved = (plan: Plan) => JSON.parse(planToJson(plan)) as { nodes: { id: string; type: string }[] };
+
+  it("the starting plan is Log Source → Query → Auditor LLM in label mode → Report, and saves back as it was", () => {
+    const plan = load(startingPlan);
+    expect(plan.nodes.map((n) => BLOCK_META[kindOf(n)].label)).toEqual(["Log Source", "Query", "Auditor LLM", "Report"]);
+    expect(plan.nodes.map((n) => n.type)).toEqual(["input_logs", "run_python", "classifier", "final_report"]);
+    expect(plan.nodes.map(llmMode)).toEqual([null, null, "label", null]);
+    const report = plan.nodes[3];
+    expect(report.type === "final_report" && report.config.fields.map((f) => [f.name, f.from])).toEqual([
+      ["flagged", "any.positive"],
+      ["items", "count"],
+    ]);
+    // Character for character, in the key order the server writes.
+    expect(text(saved(plan))).toBe(text(startingPlan));
+  });
+
+  it("every plan with a classifier node shows it as an Auditor LLM in label mode and saves back the same node", () => {
+    const plans: unknown[] = [startingPlan, filterRecordsPlan, deployedPlan, ...releasedCases.map((c) => c.plan)];
+    let seen = 0;
+    for (const raw of plans) {
+      const plan = load(raw);
+      const before = (raw as { nodes: { id: string; type: string }[] }).nodes.filter((n) => n.type === "classifier");
+      const after = saved(plan).nodes.filter((n) => n.type === "classifier");
+      expect(after.map(text)).toEqual(before.map(text));
+      for (const n of plan.nodes.filter((x) => x.type === "classifier")) {
+        expect(BLOCK_META[kindOf(n)].label).toBe("Auditor LLM");
+        expect(llmMode(n)).toBe("label");
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(3);
+  });
+
+  it("a run_llm node is the same block in free-prompt mode, and saves back the same node", () => {
+    const plan = samplePlan("multi-step");
+    const llm = plan.nodes.find((n) => n.type === "run_llm")!;
+    expect(BLOCK_META[kindOf(llm)].label).toBe("Auditor LLM");
+    expect(llmMode(llm)).toBe("free");
+    expect(mustParse(planToJson(plan)).nodes.find((n) => n.id === llm.id)).toEqual(llm);
+  });
+
+  it("is added in label mode and titled Auditor LLM, counting both modes", () => {
+    const a = addNode(samplePlan("multi-step"), "classifier");
+    const added = a.plan.nodes.find((n) => n.id === a.id)!;
+    expect(added.type).toBe("classifier");
+    // The sample holds one of each mode already.
+    expect(added.title).toBe("Auditor LLM 3");
+    expect(addNode(load(startingPlan), "classifier").plan.nodes.at(-1)!.title).toBe("Auditor LLM 2");
+  });
+
+  it("switching to a free prompt changes the node type and keeps id, title, model, input and the question", () => {
+    const plan = load(startingPlan);
+    const before = plan.nodes[2];
+    if (before.type !== "classifier") throw new Error();
+    const r = setLlmMode(plan, "classifier", "free");
+    if (!r.ok) throw new Error(r.message);
+    const after = r.plan.nodes[2];
+    if (after.type !== "run_llm") throw new Error("not a run_llm node");
+    expect([after.id, after.title, after.inputs]).toEqual([before.id, before.title, before.inputs]);
+    expect(after.config.model).toEqual(before.config.model);
+    // The box fills {{items}} with each item's text; without it the model would not see the item.
+    expect(after.config.user_prompt).toBe(`${before.config.instructions.trim()}\n\n{{items}}`);
+    expect(after.config.output).toEqual({ name: "results", type: "Items", fields: {} });
+    // The Report still reads it, and the check says a free prompt's items cannot be counted.
+    expect(r.plan.nodes[3].inputs).toEqual({ result: "classifier.results" });
+    expect(lintPlan(r.plan).filter((i) => i.severity === "error" && i.nodeId === "report").map((i) => i.message)).toEqual([
+      "report.result: receives Items, but this node accepts Classifications or Value. Aggregate raw content first (an Auditor LLM answering with labels, or Code).",
+      "report.flagged: Items cannot be reported",
+      "report.items: Items cannot be reported",
+    ]);
+    // Everything else is untouched.
+    expect(r.plan.nodes.filter((_, k) => k !== 2)).toEqual(plan.nodes.filter((_, k) => k !== 2));
+  });
+
+  it("switching back with what the block held gives the same plan; without it, a fresh label block with the prompt as its question", () => {
+    const plan = load(startingPlan);
+    const free = setLlmMode(plan, "classifier", "free");
+    if (!free.ok) throw new Error(free.message);
+    const back = setLlmMode(free.plan, "classifier", "label", plan.nodes[2]);
+    expect(back.ok && text(saved(back.plan))).toBe(text(startingPlan));
+
+    const fresh = setLlmMode(free.plan, "classifier", "label");
+    if (!fresh.ok) throw new Error(fresh.message);
+    const node = fresh.plan.nodes[2];
+    if (node.type !== "classifier") throw new Error();
+    const first = plan.nodes[2];
+    expect(node.config.instructions).toBe(first.type === "classifier" && first.config.instructions.trim());
+    expect(node.inputs).toEqual({ items: "query.items" });
+    expect(node.config.labels.map((l) => l.name)).toEqual(["flagged", "ok"]);
+    expect(setLlmMode(plan, "classifier", "label")).toEqual({ ok: true, plan });
+    expect(setLlmMode(plan, "query", "free").ok).toBe(false);
+  });
+
+  it("a free prompt with a renamed output and two inputs becomes a label block that reads its one list, and readers follow", () => {
+    const plan = samplePlan("multi-step");
+    const llm = plan.nodes.find((n) => n.type === "run_llm")!;
+    const port = llm.type === "run_llm" ? llm.config.output.name : "";
+    const readers = plan.nodes.filter((n) => Object.values(n.inputs).includes(`${llm.id}.${port}`)).map((n) => n.id);
+    expect(readers.length).toBeGreaterThan(0);
+    const r = setLlmMode(plan, llm.id, "label");
+    if (!r.ok) throw new Error(r.message);
+    const node = r.plan.nodes.find((n) => n.id === llm.id)!;
+    expect(node.type).toBe("classifier");
+    expect(Object.keys(node.inputs)).toEqual(["items"]);
+    for (const id of readers)
+      expect(Object.values(r.plan.nodes.find((n) => n.id === id)!.inputs)).toContain(`${llm.id}.results`);
+  });
+
+  it("the model can be chosen in both modes, and one the box does not run is refused in both", () => {
+    const plan = load(startingPlan);
+    const before = [...MODELS];
+    try {
+      setModels(["gpt-oss-safeguard-120b", "routed-a"]);
+      for (const mode of ["label", "free"] as const) {
+        const r = mode === "label" ? { ok: true as const, plan } : setLlmMode(plan, "classifier", "free");
+        if (!r.ok) throw new Error(r.message);
+        const withModel = (id: string): Plan => ({
+          ...r.plan,
+          nodes: r.plan.nodes.map((n) =>
+            n.type === "classifier" || n.type === "run_llm" ? ({ ...n, config: { ...n.config, model: { ...n.config.model, id } } } as typeof n) : n,
+          ),
+        });
+        const modelErrors = (p: Plan) => lintPlan(p).filter((i) => /model "/.test(i.message)).map((i) => i.message);
+        expect(modelErrors(withModel("routed-a"))).toEqual([]);
+        expect(modelErrors(withModel("other"))).toEqual([
+          'classifier: model "other" is not one of the box\'s models (gpt-oss-safeguard-120b, routed-a)',
+        ]);
+      }
+    } finally {
+      setModels(before);
+    }
+  });
+});

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block head %}<style>
-.builder { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 1px solid var(--line, #d9d9d9); background: #fff; }
+.builder { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: var(--border-strong); background: var(--paper-1); }
 .nodes-table td, .nodes-table th { vertical-align: top; }
 </style>{% if not snapshot %}<script src="/assets/sign.js" defer></script>{% endif %}{% if edit %}<script src="/assets/plan.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
@@ -41,6 +41,9 @@
 <p class="plan-state{% if view.signed_by_both %} ok{% endif %}">{% for party in parties %}{% set s = view.signatures[party] %}{% if s.status == 'ok' %}Signed by the {{ party }}{% if s.auto %} (by the server){% endif %}{% elif s.status == 'missing' %}Waiting for the {{ party }}{% else %}The {{ party }} signed an older version{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}.</p>
 {% endif %}
 
+
+{# While editing, the builder shows this itself (the Report block), following unsaved changes. #}
+{% if not edit %}{% with leaves = view.leaves, unfolded = snapshot %}{% include "_released.html" %}{% endwith %}{% endif %}
 
 {# The "Build your plan with AI" chat (plan_chat.html) is hidden for now; the builder is the editor. #}
 

@@ -3,6 +3,7 @@ name = "aiab-ui"
 version = "0.1.0"
 description = "Agreement UI for AIAB: edit, dry-run, sign and track the plan"
 requires-python = ">=3.12"
+license = "Apache-2.0"
 dependencies = [
     # The plan tooling the box and CI use: digest, checks, signatures, dry run.
     "aiab-introspection",

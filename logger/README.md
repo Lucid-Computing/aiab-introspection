@@ -9,7 +9,7 @@ only part of AIAB that reads what was said. It gives the agreement UI two things
   box's current key. Only the box can open them.
 
 So the agreement UI (on Render) picks the input from metadata and forwards ciphertext. The
-readable logs stay on the proxy's machine (MAC-377).
+readable logs stay on the proxy's machine.
 
 ```
 logging proxy ──proxy-data (read-only)──► this server ──metadata──────► agreement UI ──► the box

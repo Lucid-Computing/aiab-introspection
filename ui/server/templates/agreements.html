@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import signature_mark %}
-{% block head %}{% if keys and keys.busy %}<meta http-equiv="refresh" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
+{% block head %}{% if keys and keys.busy %}<meta name="live" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
 {% block content %}
 <div class="row" style="justify-content: space-between; margin-bottom: var(--space-2)"><h1 style="margin: 0">Agreements</h1><a class="btn btn--primary" href="/agreements/new">New agreement</a></div>
 <p class="lead">An agreement is a plan for checking logs that the lab and the auditor both sign before the box runs it.</p>
@@ -22,7 +22,7 @@
   <thead><tr><th>Agreement</th><th>Signatures</th><th></th></tr></thead>
   <tbody>
   {% for r in rows %}
-  <tr>
+  <tr id="agreement-{{ r.id }}">
     <td><strong>{{ r.plan_id }}</strong>{% if r.digest %} <code class="hash" title="{{ r.digest }}">{{ r.digest[7:15] }}</code>{% endif %}
       {% if r.editor %}<br><span class="text-muted" style="font-size: var(--text-xs)">{{ r.editor.user }} ({{ r.editor.party }}) is editing since {{ r.editor.since | hhmm }}</span>{% endif %}</td>
     {% set why = "fix the plan first" if (r.error or r.issue) else ("needs both signatures" if not r.signed else ("the keys are not trusted on production yet" if not keys.ready else ("being edited" if r.editor else ""))) %}

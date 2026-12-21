@@ -54,7 +54,7 @@ export const OP_LABELS: Record<string, string> = {
   at_most: "at most",
 };
 
-const AGENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const AGENT_RE = /^[A-Za-z0-9._+@-]{1,128}$/;
 const UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /** A UTC time the box can read: a real date, year 1 or later (Python's datetime). */
@@ -100,7 +100,7 @@ export function ruleIssue(rule: Rule): string | null {
   if (field === "kind" && values.some((v) => !(RECORD_KINDS as readonly string[]).includes(v)))
     return `record kinds are ${RECORD_KINDS.join(", ")}`;
   if (field === "agent" && values.some((v) => !AGENT_RE.test(v)))
-    return "an agent id is letters, digits, _ and -, up to 128";
+    return "an agent id is letters, digits, and . _ + @ -, up to 128";
   if (field === "session" && values.some((v) => [...v].length < 1 || [...v].length > 256))
     return "a session id is 1 to 256 characters";
   return null;
@@ -232,7 +232,7 @@ export function applyRules(c: FilterRules, records: LogRecord[]): LogRecord[] {
 /** Why the sample logs cannot stand in for this block's records, or null when they can. */
 function uncountable(node: FilterLogs, sample: LogRecord[]): string | null {
   const c = node.config;
-  if (c.mode === "llm") return "the model decides in the box";
+  if (c.mode === "llm") return "the auditor LLM decides in the box";
   if (!c.rules.length || c.rules.some((r) => ruleIssue(r))) return "the rules are not finished";
   const agents = new Set(sample.map((r) => r.agent_id));
   const sessions = new Set(sample.map((r) => r.session_id));
