@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% set active = "runs" %}
-{% block head %}{% if run.status == "running" %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block head %}{% if run.status == "running" %}<meta name="live" content="3">{% endif %}{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/runs" class="link">← Runs</a></p>
 <h1>Run <span class="mono" style="font-size: var(--text-xl)">{{ run.id }}</span></h1>
-<p class="run-meta">{% if run.plan and run.plan.digest %}<a class="link" href="/runs/{{ run.id }}/plan" title="{{ run.plan.digest }} · {{ 'signed by both parties' if run.plan.signed else 'signatures not verified' }}">{{ run.plan.agreement }} · <span class="mono">{{ run.plan.digest[7:15] }}</span></a>{% if not run.plan.signed %} (signatures not verified){% endif %} · {% else %}plan version not recorded · {% endif %}{{ run.by.user }} ({{ run.by.party }}) · {{ run.started[:16].replace("T", " ") }}{% if run.status == "running" %} · running, this page refreshes itself{% elif run.status == "interrupted" %} · interrupted, start a new one{% endif %}</p>
+<p class="run-meta">{% if run.plan and run.plan.digest %}<a class="link" href="/runs/{{ run.id }}/plan" title="{{ run.plan.digest }} · {{ 'signed by both parties' if run.plan.signed else 'signatures not verified' }}">{{ run.plan.agreement }} · <span class="mono">{{ run.plan.digest[7:15] }}</span></a>{% if not run.plan.signed %} (signatures not verified){% endif %} · {% else %}plan version not recorded · {% endif %}{{ run.by.user }} ({{ run.by.party }}) · {{ run.started[:16].replace("T", " ") }}{% if run.status == "running" %} · running, this page updates itself{% elif run.status == "interrupted" %} · interrupted, start a new one{% endif %}</p>
 
-{% if result is not defined %}{% set result = {"rows": [], "disclosed": none, "records": none, "seconds": none, "model": none, "image": none} %}{% endif %}
+{% if result is not defined %}{% set result = {"rows": [], "disclosed": none, "notes": [], "records": none, "seconds": none, "model": none, "image": none} %}{% endif %}
+{# The ids name the blocks for live.js: one that appears or goes leaves the others alone. #}
 {% if run.status != "running" %}
-<div class="result">
+<div class="result" id="run-result">
   <p class="result-title">{{ run.outcome.title }}</p>
   {% if result.rows or result.disclosed %}
   {% if result.rows %}
@@ -16,11 +17,11 @@
     <thead><tr><th>Field</th><th>Value</th><th>Meaning</th></tr></thead>
     <tbody>
     {% for f in result.rows %}
-    <tr><td class="mono">{{ f.name }}</td><td class="result-value">{% if f.value is sameas true %}yes{% elif f.value is sameas false %}no{% else %}{{ f.value }}{% endif %}</td><td class="text-muted">{{ f.description }}</td></tr>
+    <tr><td class="mono">{{ f.name }}</td><td class="result-value">{% if f.value is sameas true %}yes{% elif f.value is sameas false %}no{% else %}{{ f.value }}{% endif %}</td><td>{{ f.meaning or f.description }}{% if f.meaning and f.description %}<br><span class="text-muted">described in the plan as “{{ f.description }}”</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
-  {% if result.min_count and result.min_count > 1 %}<p class="result-facts text-muted">Counts below {{ result.min_count }} are reported as 0.</p>{% endif %}
+  {% if result.notes %}<p class="result-facts text-muted">{{ result.notes | join(" ") }}</p>{% endif %}
   {% endif %}
   {% if result.disclosed %}{% set d = result.disclosed %}
   <p class="result-included">{{ d.included }} of {{ d.total }} records included{% if d.included < d.total %}; the plan's record or byte limit held back the rest{% endif %}.</p>
@@ -49,8 +50,8 @@
 {% set now = run.steps[ns.idx] %}
 
 {# state classes: one per step, e.g. s-attest-running, so the map can colour its parts #}
-<div class="runview">
-<div class="map-wrap">
+<div class="runview" id="run-view">
+<div class="map-wrap" id="run-map">
 <svg class="map {% for s in run.steps %}s-{{ s.key }}-{{ s.status }} {% endfor %}" viewBox="0 0 1000 210" role="img" aria-label="Where the run is right now">
   <defs>
     <marker id="m-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5 0 10z" style="fill: var(--paper-3)"/></marker>
@@ -81,7 +82,7 @@
 </div>
 
 {% set short = {"verify": "Verify plan", "attest": "Attest box", "export": "Sign export", "submit": "Submit logs", "report": "Get report", "offline": "Check report"} %}
-<ol class="stepper">
+<ol class="stepper" id="run-stepper">
   {% for s in run.steps %}
   <li class="{{ s.status }} {% if loop.index0 == ns.idx %}current{% endif %}"><a href="#step-{{ loop.index }}">
     <span class="stepper-n">{% if s.status == "done" %}✓{% elif s.status == "failed" %}✕{% else %}{{ loop.index }}{% endif %}</span>
@@ -91,7 +92,7 @@
   {% endfor %}
 </ol>
 
-<div class="card now">
+<div class="card now" id="run-now">
   <div class="card-header">{% if now.status == "running" %}Now{% elif now.status == "failed" %}Stopped here{% elif run.status == "done" %}Finished{% else %}Next{% endif %} · {{ ns.idx + 1 }}. {{ now.title }}
     {% if now.status == "done" %}<span class="badge badge--ok">done</span>{% elif now.status == "running" %}<span class="badge"><span class="spinner spinner--sm"></span> running</span>{% elif now.status == "failed" %}<span class="badge badge--danger">failed</span>{% else %}<span class="badge">waiting</span>{% endif %}
   </div>
@@ -105,15 +106,15 @@
       {% if run.result.run_id %}<p>Executor run ID: <code>{{ run.result.run_id }}</code></p>{% endif %}
     </div>
     {% if counts %}{% set c = counts %}{% set n = "session" if c.sent == 1 else "sessions" %}
-    <table class="kv run-counts" style="margin-top: var(--space-4)">
+    <table class="kv run-counts" id="run-counts" style="margin-top: var(--space-4)">
       <tr><th>Sent</th><td>{{ c.sent }} {{ n }} · {{ c.records }} records</td></tr>
       {% if not c.submitted %}
       <tr><th>Box</th><td>{% if run.status == "running" %}Not submitted yet.{% else %}Not submitted: the run stopped before step 4.{% endif %}</td></tr>
       {% else %}
       <tr><th>Dropped</th><td>{% if c.filter == "metadata" %}{{ c.dropped | length }}{% if c.dropped %}: the Log Source takes none of their records ({% for s in c.dropped %}{{ s.title }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% elif c.filter == "keywords" %}decided in the box: the Log Source matches keywords{% else %}not known: the plan's Log Source did not load{% endif %}</td></tr>
       {% if not c.records_report %}
-      <tr><th>To the classifier</th><td>{% if c.reach is not none and c.direct %}{{ c.reach }} {{ "session" if c.reach == 1 else "sessions" }}{% if c.item_count is not none %}, as {{ c.item_count }} item{{ "s" if c.item_count != 1 }}{% if c.group_by == "session" %} (up to {{ c.window }} records of one session each){% endif %}{% endif %}{% elif c.reach is not none %}{{ c.reach }} {{ "session" if c.reach == 1 else "sessions" }} reach the plan's steps; how many reach the classifier is decided in the box{% else %}decided in the box{% endif %}</td></tr>
-      <tr><th>In the report</th><td>{% if not c.counts %}This plan's report has no count of classified items.{% elif not c.reported %}After the verified report.{% else %}{% for f in c.counts %}<span class="mono">{{ f.name }}</span> = {{ f.value }}: items {% if f.label %}labelled {{ f.label }}{% else %}classified{% endif %}{{ "; " if not loop.last }}{% endfor %}.{% endif %}
+      <tr><th>To the Auditor LLM</th><td>{% if c.reach is not none and c.direct %}{{ c.reach }} {{ "session" if c.reach == 1 else "sessions" }}{% if c.item_count is not none %}, as {{ c.item_count }} item{{ "s" if c.item_count != 1 }}{% if c.group_by == "session" %} (up to {{ c.window }} records of one session each){% endif %}{% endif %}{% elif c.reach is not none %}{{ c.reach }} {{ "session" if c.reach == 1 else "sessions" }} reach the plan's steps; how many reach the Auditor LLM is decided in the box{% else %}decided in the box{% endif %}</td></tr>
+      <tr><th>In the report</th><td>{% if not c.counts %}This plan's report has no count of judged items.{% elif not c.reported %}After the verified report.{% else %}{% for f in c.counts %}<span class="mono">{{ f.name }}</span> = {{ f.value }}: items {% if f.label %}labelled {{ f.label }}{% else %}judged{% endif %}{{ "; " if not loop.last }}{% endfor %}.{% endif %}
         {% if c.threshold is not none %}Items scored below {{ c.threshold }} are labelled abstain and counted under no other label.{% endif %}
         {% if c.min_count > 1 %}Counts below {{ c.min_count }} are reported as 0.{% endif %}</td></tr>
       {% endif %}
@@ -121,7 +122,7 @@
     </table>
     {% endif %}
     {% if now.output %}
-    <details class="info" style="margin-top: var(--space-4)">
+    <details class="info" id="run-now-output-{{ ns.idx + 1 }}" style="margin-top: var(--space-4)">
       <summary>What it returned</summary>
       <div class="info-body"><pre class="cmd">{{ now.output | tojson | pretty_json }}</pre></div>
     </details>
@@ -131,7 +132,7 @@
 
 {% if counts %}
 <h2 class="logs-h" style="margin-top: var(--space-6)">Sessions in this run</h2>
-<table class="table run-sessions">
+<table class="table run-sessions" id="run-sessions">
   <thead><tr><th>Session</th><th>Records sent</th><th>Log Source keeps</th></tr></thead>
   <tbody>
   {% for s in counts.sessions %}
@@ -147,7 +148,7 @@
 <p class="text-muted" style="margin-top: var(--space-6)">Sessions: not recorded for this run.</p>
 {% endif %}
 
-<details class="info" style="margin-top: var(--space-6)">
+<details class="info" id="run-steps" style="margin-top: var(--space-6)">
   <summary>All six steps in detail</summary>
   <div class="info-body">
 <ol class="vflow run-steps" style="margin-bottom: 0">
@@ -162,7 +163,7 @@
       <p>{{ s.explain }}</p>
       {% if s.error %}<p class="form-message error" style="margin-top: var(--space-4)">{{ s.error }}</p>{% endif %}
       {% if s.output %}
-      <details class="info" style="margin-top: var(--space-4)">
+      <details class="info" id="step-{{ loop.index }}-output" style="margin-top: var(--space-4)">
         <summary>What it returned</summary>
         <div class="info-body"><pre class="cmd">{{ s.output | tojson | pretty_json }}</pre></div>
       </details>

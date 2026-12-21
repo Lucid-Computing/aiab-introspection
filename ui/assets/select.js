@@ -37,22 +37,34 @@
       box.classList.remove("is-open");
       button.setAttribute("aria-expanded", "false");
     }
-    Array.prototype.forEach.call(select.options, function (option, k) {
-      var li = document.createElement("li");
-      li.setAttribute("role", "option");
-      var item = document.createElement("button");
-      item.type = "button";
-      item.textContent = option.textContent;
-      item.addEventListener("click", function () {
-        close();
-        if (select.selectedIndex === k) return;
-        select.selectedIndex = k;
-        show();
-        select.dispatchEvent(new Event("change", { bubbles: true }));
+    function fill() {
+      list.textContent = "";
+      Array.prototype.forEach.call(select.options, function (option, k) {
+        var li = document.createElement("li");
+        li.setAttribute("role", "option");
+        var item = document.createElement("button");
+        item.type = "button";
+        item.textContent = option.textContent;
+        item.addEventListener("click", function () {
+          close();
+          if (select.selectedIndex === k) return;
+          select.selectedIndex = k;
+          show();
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        li.appendChild(item);
+        list.appendChild(li);
       });
-      li.appendChild(item);
-      list.appendChild(li);
-    });
+    }
+    function names() { return Array.prototype.map.call(select.options, function (o) { return o.textContent; }).join("\n"); }
+    var filled = names();
+    fill();
+    // After a background refresh (live.js): gone with its select, or showing its new options.
+    box.selSync = function () {
+      if (!select.isConnected) { box.remove(); return; }
+      if (names() !== filled) { filled = names(); fill(); }
+      show();
+    };
     button.addEventListener("click", function () {
       var open = list.hidden;
       list.hidden = !open;
@@ -64,10 +76,15 @@
     select.addEventListener("change", show);
     box.appendChild(button);
     box.appendChild(list);
+    box.setAttribute("data-live-own", "");  // live.js leaves it in place
     select.hidden = true;
     select.parentNode.insertBefore(box, select.nextSibling);
     show();
   }
   function all() { Array.prototype.forEach.call(document.querySelectorAll("select"), enhance); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", all); else all();
+  document.addEventListener("live:update", function () {
+    Array.prototype.forEach.call(document.querySelectorAll(".sel"), function (box) { if (box.selSync) box.selSync(); });
+    all();
+  });
 })();

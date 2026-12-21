@@ -12,8 +12,9 @@ import uvicorn
 
 from aiab.audit.api import create_app
 from aiab.audit.main import TRUST_SCHEMA, secret
-from aiab.audit.model import PinnedModel
+from aiab.audit.model import ModelSet
 from aiab.audit.protocol import AuditError, decode, validate
+from aiab.baked.models import allowed_models
 from aiab.baked.runtime import Runtime
 from aiab.logging_guard import configure_logging
 
@@ -32,7 +33,7 @@ def application():
     fixed = decode(Path(__file__).with_name("trust.json").read_bytes())
     if {k: settings[k] for k in fixed} != fixed:
         raise AuditError("static_trust_mismatch")
-    model = PinnedModel(settings["model"], secret("TINFOIL_API_KEY"))
+    model = ModelSet.of(allowed_models(settings), secret("TINFOIL_API_KEY"))
     runtime = Runtime(settings, model)
     runtime.healthy = False
     app = create_app(

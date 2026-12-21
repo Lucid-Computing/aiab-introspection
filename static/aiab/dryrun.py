@@ -5,10 +5,11 @@ import asyncio
 import re
 from pathlib import Path
 
-from aiab.audit.model import PinnedModel
+from aiab.audit.model import ModelSet
 from aiab.audit.protocol import AuditError, canonical, decode, digest, validate
 from aiab.baked.bundle import file_digest, load_bundle
 from aiab.baked.executor import execute
+from aiab.baked.models import allowed_models
 from aiab.baked.records import RECORD
 from aiab.config import read_private_key
 from auditor.audit import write_new
@@ -133,8 +134,8 @@ async def run(args):
     model = (
         MockModel()
         if args.mock
-        else PinnedModel(
-            trust["model"], read_private_key(str(args.credential_file), "TINFOIL_API_KEY")
+        else ModelSet.of(
+            allowed_models(trust), read_private_key(str(args.credential_file), "TINFOIL_API_KEY")
         )
     )
     try:

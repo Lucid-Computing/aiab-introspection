@@ -76,12 +76,12 @@ The UI calls the static part's own functions, so it cannot disagree with the box
 | [`assets/sign.js`](assets/sign.js) | Browser signing: makes, backs up, imports and stores the party's key in the browser and signs the digest there; the signed bytes are the protocol's, checked against the Python verifier by `tests/test_browser_signing.py` under Node. |
 | [`assets/sign_digest.py`](assets/sign_digest.py) | Standalone: sign a digest with a private key, or recompute a digest from `plan.zip`. |
 | [`tools/proxy_to_records.py`](tools/proxy_to_records.py) | Convert a test-proxy log segment into box records (plan transcripts). |
-| [`assets/`](assets/) | `swiss.css` vendored from lucidcomputing.ai; `aiab.css` adds the few things this UI needs. |
+| [`assets/`](assets/) | `swiss.css`, vendored from the earlier lucidcomputing.ai, is the structure; `aiab.css` sets the theme from Lucid's design kit (paper ground, cobalt, Geist) and adds the few things this UI needs. `brand/` holds the Lucid lockup and favicons and `fonts/` Geist and Geist Mono (SIL Open Font License, `fonts/OFL.txt`), all copied unedited from lucidcomputing.ai. |
 
 ## The plan builder
 
-`playground/` is the plan builder: a React app that edits the plan as a graph of five block
-types (Log Source, Classifier, Run Python, Run LLM, Final Report) or as `plan.json` text, with every
+`playground/` is the plan builder: a React app that edits the plan as a graph of blocks (its
+menu: Log Source, Query, Auditor LLM, AND, OR, Report) or as `plan.json` text, with every
 step showing what it reads and what it produces. The plan page embeds it in an iframe at
 `/audit-plan-playground/?agreement=<id>`; it loads the agreement's `plan.json` from
 `GET /a/<id>/plan.json` and saves with `PUT`, which runs the box's loader
@@ -102,7 +102,7 @@ longer runs that format.
 
 ## What this first version does and does not do
 
-Does: login per party; the Runs screen that drives the auditor CLI against the live box; the how-it-works screen; agreements as folders, create, delete; the plan builder (graph and YAML) saving through the box's loader; a change log with lab/auditor attribution; the box's own loader check on every load; the plan digest, a standalone signing tool and signature paste verified against the trust file; lock on a valid signature; Run, which sends the signed agreement with the records; reading the box manifest and health; feedback from any page, as the Feedback form (text and an optional name) or a post-it note left on the page, which the lab reads at `/feedback` (`docs/FEEDBACK_FORM_PLAN.md`).
+Does: login per party; the Runs screen that drives the auditor CLI against the live box; the how-it-works screen; agreements as folders, create, delete; the plan builder (a graph of blocks) saving through the box's loader; a change log with lab/auditor attribution; the box's own loader check on every load; the plan digest, a standalone signing tool and signature paste verified against the trust file; lock on a valid signature; Run, which sends the signed agreement with the records; reading the box manifest and health; feedback from any page, as the Feedback form (text and an optional name) or a post-it note left on the page, which the lab reads at `/feedback` (`docs/FEEDBACK_FORM_PLAN.md`).
 
 Does not yet: the dry run (deferred; the static part's `python -m aiab.dryrun` works from the terminal), merging (people and CI do that), GitHub login, comments, the attestation verifier, run submission. The state lives in the agreement folders and the box; the server keeps only login sessions and the feedback files, no database.
 

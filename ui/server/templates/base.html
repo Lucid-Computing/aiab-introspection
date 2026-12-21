@@ -5,18 +5,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Snoopy | Lucid Computing</title>
-<link rel="icon" type="image/svg+xml" href="/assets/lucid-logo.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/assets/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/brand/favicon-180.png">
+<link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/swiss.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/assets/aiab.css?v={{ asset_version }}">
 <script src="/assets/select.js?v={{ asset_version }}" defer></script>
+<script src="/assets/live.js?v={{ asset_version }}" defer></script>
 {% block head %}{% endblock %}
 </head>
 <body{% if user %} class="has-feedback"{% endif %}>
 <nav class="navbar">
-  <a class="nav-brand" href="/how"><img class="nav-logo" src="/assets/lucid-logo.svg" alt="Lucid Computing" width="28" height="28"><span class="nav-wordmark">Snoopy</span></a>
+  <a class="nav-brand" href="/how"><img class="nav-logo" src="/assets/brand/lockup-ink.svg" alt="Lucid Computing" width="67" height="21"><i class="nav-sep" aria-hidden="true"></i><span class="nav-wordmark">Snoopy</span></a>
   {% if env_tag %}<span class="env-tag">{{ env_tag }}</span>{% endif %}
   {% if user %}
   <div class="nav-links">
@@ -66,19 +67,32 @@
 {% endif %}
 <div id="busy" class="busy" hidden><div class="busy-box"><span class="spinner" aria-hidden="true"></span><p id="busy-text"></p></div></div>
 <script>
-  // Forms with data-busy show the spinner above while the server works (a key submission takes a few
-  // seconds: fetch, branch, push). It appears on the real submit, after any confirmation.
+  // Forms with data-confirm open the dialog above instead of submitting straight away, and
+  // forms with data-busy show the spinner above while the server works (a key submission
+  // takes a few seconds: fetch, branch, push). The spinner appears on the real submit, after
+  // any confirmation. Both listen on the document, so a form that a background refresh
+  // (live.js) put on the page asks and shows like the ones the page came with.
   (function () {
     var busy = document.getElementById("busy");
-    document.querySelectorAll("form[data-busy]").forEach(function (form) {
-      form.addEventListener("submit", function (event) {
-        // A form that also confirms submits twice: once to open the dialog (cancelled
-        // here), once for real after "Continue". Only the real one shows the spinner.
-        if (event.defaultPrevented || !busy) return;
-        if (form.dataset.confirm && !form.dataset.confirmed) return;
+    var dialog = document.getElementById("confirm");
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || !form.dataset || event.defaultPrevented) return;
+      if (form.dataset.confirm && !form.dataset.confirmed && dialog && dialog.showModal) {
+        event.preventDefault();
+        var submitter = event.submitter;
+        document.getElementById("confirm-text").textContent = form.dataset.confirm;
+        dialog.returnValue = "";
+        dialog.addEventListener("close", function () {
+          if (dialog.returnValue === "ok") { form.dataset.confirmed = "1"; form.requestSubmit(submitter); }
+        }, { once: true });
+        dialog.showModal();
+        return;
+      }
+      if (form.dataset.busy && busy) {
         document.getElementById("busy-text").textContent = form.dataset.busy;
         busy.hidden = false;
-      });
+      }
     });
     window.addEventListener("pageshow", function () { if (busy) busy.hidden = true; });
   })();
@@ -88,24 +102,6 @@
     var dialog = document.getElementById(button.dataset.closes);
     if (dialog) button.addEventListener("click", function () { dialog.close(); });
   });
-  // Forms with data-confirm open the dialog above instead of submitting straight away.
-  (function () {
-    var dialog = document.getElementById("confirm");
-    if (!dialog || !dialog.showModal) return;
-    document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-      form.addEventListener("submit", function (event) {
-        if (form.dataset.confirmed) return;
-        event.preventDefault();
-        var submitter = event.submitter;
-        document.getElementById("confirm-text").textContent = form.dataset.confirm;
-        dialog.returnValue = "";
-        dialog.addEventListener("close", function () {
-          if (dialog.returnValue === "ok") { form.dataset.confirmed = "1"; form.requestSubmit(submitter); }
-        }, { once: true });
-        dialog.showModal();
-      });
-    });
-  })();
 </script>
 {% if key_wait %}
 <script>

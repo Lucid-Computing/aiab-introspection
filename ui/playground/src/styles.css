@@ -1,4 +1,4 @@
-/* Playground layout on top of swiss.css + aiab.css: same tokens, no radius, hairlines. */
+/* Playground layout on top of swiss.css + aiab.css: same tokens, hairlines. */
 .app {
   --text-xs: 12px; --text-sm: 13px; --text-base: 14px;
   height: 100vh; display: grid; grid-template-rows: auto 1fr; overflow: hidden;
@@ -11,7 +11,7 @@ input, select, textarea {
   font: inherit; font-size: var(--text-sm); color: var(--ink-1); background: var(--paper-1);
   border: var(--border-strong); padding: 4px 6px; width: 100%; min-width: 0;
 }
-input[type="checkbox"] { width: auto; accent-color: var(--ink-1); }
+input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 textarea { resize: vertical; line-height: 1.45; }
 input.mono, textarea.mono-area { font-family: var(--font-mono); font-size: var(--text-xs); }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); outline-offset: -1px; }
@@ -52,7 +52,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); out
 .canvas { position: absolute; inset: 0; background: var(--paper-1); }
 .side { border-left: var(--border-hairline); overflow-y: auto; background: var(--paper-1); }
 /* With the text open, the selected block grows into a card over the diagram half. */
-.card-over { position: absolute; inset: 14px; overflow-y: auto; z-index: 5; background: var(--paper-1); border: 1px solid var(--ink-1); border-left-width: 6px; box-shadow: 4px 4px 0 0 var(--ink-1); }
+.card-over { position: absolute; inset: 14px; overflow-y: auto; z-index: 5; background: var(--paper-1); border: 1px solid var(--ink-1); border-left: 6px solid var(--accent); }
 
 /* ---- block rail: one icon per block kind; click adds, drag places ---- */
 .newblock { position: absolute; top: 12px; left: 12px; z-index: 6; display: flex; flex-direction: column; gap: 4px; padding: 4px; background: var(--paper-1); border: var(--border-strong); }
@@ -63,16 +63,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); out
 .newblock-item:active { cursor: grabbing; }
 .newblock-item:focus-visible { outline: 2px solid var(--accent); }
 .newblock-item[aria-disabled="true"] { cursor: not-allowed; color: var(--ink-3); background: none; }
-/* Deprecated blocks: a collapsed section at the bottom of the rail. */
-.newblock-more { border-top: var(--border-hairline); padding-top: 4px; }
-.newblock-more > summary { padding: 1px 10px; cursor: pointer; font-size: 10px; line-height: 1.4; color: var(--ink-3); }
-.newblock-more > summary:hover { color: var(--ink-1); }
-.newblock-more > summary:focus-visible { outline: 2px solid var(--accent); }
-.newblock-more-items { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
 
 /* ---- blocks: fixed size (layout.ts NODE_W x NODE_H): kind, title, one line ---- */
-.pn { position: relative; box-sizing: border-box; width: 280px; height: 64px; padding: 7px 12px; background: var(--paper-1); border: 1px solid var(--rule-strong); font-size: var(--text-sm); }
-.pn.is-selected { border-color: var(--ink-1); box-shadow: 3px 3px 0 0 var(--ink-1); }
+.pn { position: relative; box-sizing: border-box; width: 280px; height: 64px; padding: 7px 12px; background: var(--paper-1); border: 1px solid var(--rule-strong); font-size: var(--text-sm); transition: border-color var(--duration-fast) var(--ease-mechanical), box-shadow var(--duration-fast) var(--ease-mechanical); }
+.pn.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .pn.has-error { border-color: var(--destructive); }
 .pn.is-unfinished { border-style: dashed; border-color: var(--ink-3); }
 .pn-kind { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--ink-3); line-height: 14px; }
@@ -127,6 +121,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--amber); out
 .insp-spec td { padding: 2px 8px 2px 0; border-top: var(--border-hairline); vertical-align: top; }
 .insp-spec td:first-child { width: 34%; white-space: nowrap; }
 .insp-spec td:last-child { color: var(--ink-2) !important; overflow-wrap: anywhere; }
+/* What leaves the box: field, type, meaning, example. The meaning takes the room. */
+.insp-spec.leaves th { text-align: left; font-weight: 600; color: var(--ink-3); padding: 2px 8px 2px 0; }
+.insp-spec.leaves td:first-child { width: auto; white-space: normal; }
+.insp-spec.leaves td:nth-child(3) { width: 50%; color: var(--ink-1); }
+.leaves-note { display: block; margin-top: 4px; }
 .insp-issues { list-style: none; border: var(--border-strong); }
 .insp-issues li { padding: 4px 8px; font-size: var(--text-xs); border-bottom: var(--border-hairline); }
 .insp-issues li:last-child { border-bottom: none; }
@@ -161,6 +160,11 @@ details.f > summary { cursor: pointer; }
 .reads { display: flex; flex-direction: column; gap: 3px; }
 .reads-name { display: inline-block; width: 12em; }
 .insp-py { margin: 4px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border: var(--border-strong); background: var(--paper-2); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre; color: var(--ink-1); }
+.insp-py--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A text the box fills in at run time, inside a prompt shown as the box builds it. */
+.insp-fill { background: var(--accent-tint); color: var(--accent-ink); padding: 0 3px; }
+/* A fold lays its lines out one under the other, as a field does. */
+details.f > .f-hint { display: block; margin-top: 4px; }
 .insp-more { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-3); }
 .row2 { display: grid; grid-template-columns: 1fr; gap: var(--space-2); align-items: start; }
 .row3 { display: grid; grid-template-columns: 1fr; gap: var(--space-2); align-items: end; }
@@ -182,9 +186,10 @@ details.f > summary { cursor: pointer; }
 .sym--query { clip-path: polygon(0 0, 100% 0, 100% 40%, 0 40%, 0 60%, 100% 60%, 100% 100%, 0 100%); }
 .sym--classifier { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .sym--run_python { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
-.sym--run_llm { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+/* Auditor LLM is one block in two modes (classifier, run_llm): one glyph. */
+.sym--run_llm { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .sym--final_report { clip-path: circle(50%); }
-/* Report: a page with a folded corner. Report (old) keeps the circle. */
+/* Records report: a page with a folded corner. Report keeps the circle. */
 .sym--records_report { clip-path: polygon(0 0, 62% 0, 100% 38%, 100% 100%, 0 100%); }
 /* Filter: a funnel. AND and OR: the set signs ∩ and ∪, drawn with the same bar weight. */
 .sym--filter_logs { clip-path: polygon(0 0, 100% 0, 62% 50%, 62% 100%, 38% 100%, 38% 50%); }
@@ -220,16 +225,12 @@ details.f > summary { cursor: pointer; }
 .code-issues .mono { display: inline-block; min-width: 3.5em; color: var(--ink-3); }
 
 /* ---- toast ---- */
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 640px; background: var(--ink-1); color: var(--paper-1); padding: 8px 14px; font-size: var(--text-sm); border-left: 4px solid var(--amber); z-index: 50; cursor: pointer; box-shadow: var(--shadow-offset); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 640px; background: var(--ink-1); color: var(--paper-1); padding: 8px 14px; font-size: var(--text-sm); border-left: 4px solid var(--amber); z-index: 50; cursor: pointer; }
 .toast.error { border-left-color: var(--destructive); }
 
 @media (max-width: 900px) {
   .newblock { flex-direction: row; flex-wrap: wrap; right: 12px; top: 8px; padding: 2px; }
   .newblock-item { padding: 2px 8px; }
-  .newblock-more { border-top: none; padding-top: 0; align-self: center; }
-  .newblock-more > summary { padding: 2px 8px; }
-  .newblock-more[open] { flex-basis: 100%; }
-  .newblock-more-items { flex-direction: row; flex-wrap: wrap; padding-top: 2px; }
   .work--two { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .side, .work--two .code { border-left: none; border-top: var(--border-ink); }
 }
@@ -314,3 +315,8 @@ details.f > summary { cursor: pointer; }
 /* AND and OR: one row per input port, its letter beside the block it reads. */
 .port-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: var(--space-2); }
 .port-k { height: 32px; line-height: 30px; box-sizing: border-box; text-align: center; font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--ink-1); background: var(--paper-2); border: var(--border-strong); }
+
+/* Lucid design kit: soft corners (swiss.css zeroes every radius with !important). */
+.pn, .newblock, .toast, .seg, .insp-py, .chip-t, .chip-on, .rule-case, .port-k,
+.app input:not([type="checkbox"]), .app select, .app textarea, .react-flow__controls { border-radius: 7px !important; }
+.react-flow__node { border-radius: 7px; }
