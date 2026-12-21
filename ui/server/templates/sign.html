@@ -40,7 +40,8 @@
       {% elif party in issuer_parties %}
       <p>{% if view.issue or view.hold %}<button class="btn btn--primary" disabled>Sign</button>{% else %}<a class="btn btn--primary quick-sign" href="{{ base }}/sign" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-upload="{{ base }}/sign/upload" data-next="{{ base }}/sign" data-certify="/sign/certificate">Sign</a>{% endif %}</p>
       {% elif view.hold %}
-      <p><button class="btn btn--primary" disabled>Sign</button></p>
+      {# Held back: no key set-up either. The lab card's server Sign below shows its own disabled button. #}
+      {% if not server_sign %}<p><button class="btn btn--primary" disabled>Sign</button></p>{% endif %}
       {% else %}
       {# The browser's Sign posts its signature and certificate through this form (sign.js). #}
       <form id="upload-form-{{ party }}" method="post" action="{{ base }}/sign/upload" hidden>
