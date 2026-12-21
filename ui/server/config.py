@@ -438,8 +438,8 @@ def _log_server(env: Mapping[str, str], id: str, label: str, prefix: str) -> Log
 
 
 def _proxy_key(value: str) -> str | None:
-    """The key as pasted from 1Password: either bare, or a "name:key,name:key" list, in which
-    case the "tester" entry (or the first) is used."""
+    """The key as pasted from a password manager: either bare, or a "name:key,name:key" list,
+    in which case the "tester" entry (or the first) is used."""
     value = value.strip()
     if not value:
         return None

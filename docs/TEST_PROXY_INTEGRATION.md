@@ -32,7 +32,7 @@ sudo tailscale serve --bg --https=443 http://127.0.0.1:8090
 curl https://<receiver-host>.ts.net/healthz
 ```
 
-Ask Alex to configure the test proxy destination using the confirmed IP/DNS name.
+The test proxy's operator configures its destination using the confirmed IP/DNS name.
 There is currently only one sender destination; coordinate before switching it.
 ACLs must restrict uploads to the proxy sender. Tailscale HTTPS alone does not
 prove the producer's measured code or authenticate records cryptographically.

@@ -1,5 +1,7 @@
 # ui/: the agreement UI
 
+The UI shows the product name, Snoopy; code, environment variables and image names keep `aiab`.
+
 Where the lab and the auditor edit, dry-run, sign and track the plan, and watch the build and attestation. Design: section 4 of [docs/AIAB_DESIGN_SPEC.md](../docs/AIAB_DESIGN_SPEC.md). Nothing here is part of the enclave image.
 
 ## Run it locally
@@ -7,8 +9,8 @@ Where the lab and the auditor edit, dry-run, sign and track the plan, and watch 
 ```sh
 cd ui
 uv sync                                   # creates ui/.venv; installs ../static editable
-make account NAME=teddy PARTY=lab         # local login; prompts for a password; writes ui/accounts.json (git-ignored)
-make account NAME=caleb PARTY=auditor
+make account NAME=alice PARTY=lab         # local login; prompts for a password; writes ui/accounts.json (git-ignored)
+make account NAME=bob PARTY=auditor
 make dev-keys                             # dev keys for lab/auditor/logger in ~/.aiab-dev + trust.json
 AIAB_TRUST_FILE=$HOME/.aiab-dev/trust.json make dev
 # fish shell:  env AIAB_TRUST_FILE=$HOME/.aiab-dev/trust.json make dev
@@ -43,7 +45,7 @@ Local accounts in `UI_ACCOUNTS_FILE` (hashed passwords, `make account`) work nex
 
 ## Logs: what the logging proxy recorded
 
-The Logs screen shows every call that went through a logging proxy, grouped into sessions, by its metadata only: who, when, model, status, size and message count. The text of a call is never shown or served by this server (the `/logs/earlier` and `/logs/raw` routes answer 404 for proxied calls): it is for the box, which receives it sealed. Sessions are titled "who · when · n calls". There are two proxies, chosen with the selector at the top of the page (`?logs=prod` or `?logs=dev`; Dev Agent Logs is the default), and both can be configured at once. **Prod Agent Logs** needs the reader key in `AIAB_LOG_KEY` (sent as `x-log-key`; `AIAB_LOG_URL` sets or overrides the proxy URL). **Dev Agent Logs** needs the test proxy's shared key in `AIAB_PROXY_KEY` (sent as `x-proxy-key`; `AIAB_PROXY_URL` overrides the address). Either goes locally in `ui/.env`, git-ignored, and in production as an environment variable; a source without a key is shown on the selector but cannot be chosen. Segments are downloaded into a subfolder per source of `AIAB_LOGS_DIR` (`prod/` and `dev/`; default `ui/logs/`, git-ignored; on Render `/data/logs` on the disk, so they survive redeploys), checked against the sha256 the proxy lists, and never deleted. Test segments that an earlier version left at the root of `AIAB_LOGS_DIR` are moved into `dev/` at the first start. A background thread per source fetches new segments every 5 minutes from the moment the server starts (production re-sends its whole live part each time); Refresh fetches the shown source at once. The session list shows 50 sessions per page; a call's earlier messages load only when unfolded. **Slack Logs** is a third source of another kind: a static copy of a channel export, one JSON lines file per channel (nothing is fetched or updated by this server; Refresh is off). It can be provisioned as an encrypted bundle at `AIAB_SLACK_BUNDLE` (default `ui/data/slack-export.enc`, not committed to the public repo; the `*.jsonl` files tarred, zstd-compressed and sealed with AES-256-GCM; `server/slackexport.py`). A server that holds the key in `AIAB_SLACK_EXPORT_KEY` opens the bundle into `AIAB_LOGS_DIR/slack` at every start; on a laptop `AIAB_SLACK_EXPORT` can name the export folder instead and it is read in place. To pack a bundle: `cd ui && AIAB_SLACK_EXPORT_KEY=... uv run python -m server.slackexport pack <folder>` (`newkey` prints a fresh key for a first bundle). Each message is one record with its author and time; a session is a thread, or a channel and day for messages outside threads, and the page shows a thread whole. **GitHub Logs** is a fourth source, built the same way: an organisation's public repositories (forks left out; private repositories are never read), with issues, pull requests, their comments and reviews, and the commits on each default branch (message and changed files, not diffs). `cd ui && uv run python -m server.githubexport fetch <folder>` fetches them through the signed-in `gh` command line, one JSON lines file per repository, and `pack <folder>` seals them into an encrypted bundle (`AIAB_GITHUB_BUNDLE`, default `ui/data/github-export.enc`, not committed) under `AIAB_GITHUB_EXPORT_KEY`; the server opens that bundle into `AIAB_LOGS_DIR/github` at every start, or reads the folder `AIAB_GITHUB_EXPORT` names in place. A session is an issue or pull request thread, or a repository's commits on one day. The sources are listed in `log_sources_from_env` in `server/config.py`; another variety is one more entry there. `AIAB_LOG_SOURCES` names the ones the pages offer, a comma list of ids (`prod`, `dev`, `slack`, `github`, `plant`); its default is `prod,plant`, so Dev Agent Logs, Slack Logs and GitHub Logs are off until named.
+The Logs screen shows every call that went through a logging proxy, grouped into sessions, by its metadata only: who, when, model, status, size and message count. The text of a call is never shown or served by this server (the `/logs/earlier` and `/logs/raw` routes answer 404 for proxied calls): it is for the box, which receives it sealed. Sessions are titled "who · when · n calls". There are two proxies, chosen with the selector at the top of the page (`?logs=prod` or `?logs=dev`; Dev Agent Logs is the default), and both can be configured at once. **Prod Agent Logs** needs the reader key in `AIAB_LOG_KEY` (sent as `x-log-key`; `AIAB_LOG_URL` sets or overrides the proxy URL). **Dev Agent Logs** needs the test proxy's shared key in `AIAB_PROXY_KEY` (sent as `x-proxy-key`; `AIAB_PROXY_URL` overrides the address). Either goes locally in `ui/.env`, git-ignored, and in production as an environment variable; a source without a key is shown on the selector but cannot be chosen. Segments are downloaded into a subfolder per source of `AIAB_LOGS_DIR` (`prod/` and `dev/`; default `ui/logs/`, git-ignored; on Render `/data/logs` on the disk, so they survive redeploys), checked against the sha256 the proxy lists, and never deleted. Test segments that an earlier version left at the root of `AIAB_LOGS_DIR` are moved into `dev/` at the first start. A background thread per source fetches new segments every 5 minutes from the moment the server starts (production re-sends its whole live part each time); Refresh fetches the shown source at once. The session list shows 50 sessions per page; a call's earlier messages load only when unfolded. **Slack Logs** is a third source of another kind: a static copy of a channel export, one JSON lines file per channel (nothing is fetched or updated by this server; Refresh is off). It is committed to the repository encrypted, as `ui/data/slack-export.enc` (`AIAB_SLACK_BUNDLE` overrides the path; the `*.jsonl` files tarred, zstd-compressed and sealed with AES-256-GCM; `server/slackexport.py`), because the repository is public and the export is internal. A server that holds the key in `AIAB_SLACK_EXPORT_KEY` opens the bundle into `AIAB_LOGS_DIR/slack` at every start; on a laptop `AIAB_SLACK_EXPORT` can name the export folder instead and it is read in place. A new scrape is a new bundle: `cd ui && AIAB_SLACK_EXPORT_KEY=... uv run python -m server.slackexport pack <folder>` rewrites the file, which is then committed (each one is about 1 MB with no delta to the last, and stays in the history; `newkey` prints a fresh key for a first bundle). Each message is one record with its author and time; a session is a thread, or a channel and day for messages outside threads, and the page shows a thread whole. **GitHub Logs** is a fourth source, built the same way: an organisation's public repositories (forks left out; private repositories are never read), with issues, pull requests, their comments and reviews, and the commits on each default branch (message and changed files, not diffs). `cd ui && uv run python -m server.githubexport fetch <folder>` fetches them through the signed-in `gh` command line, one JSON lines file per repository, and `pack <folder>` seals them into `ui/data/github-export.enc` (committed, like the Slack bundle; `AIAB_GITHUB_BUNDLE` overrides the path) under `AIAB_GITHUB_EXPORT_KEY`; the server opens that bundle into `AIAB_LOGS_DIR/github` at every start, or reads the folder `AIAB_GITHUB_EXPORT` names in place. A session is an issue or pull request thread, or a repository's commits on one day. The sources are listed in `log_sources_from_env` in `server/config.py`; another variety is one more entry there. `AIAB_LOG_SOURCES` names the ones the pages offer, a comma list of ids (`prod`, `dev`, `slack`, `github`, `plant`); its default is `prod,plant`, so Dev Agent Logs, Slack Logs and GitHub Logs are off until named.
 
 ## Runs: a signed agreement against the live box
 
@@ -171,11 +173,11 @@ The UI is one Docker container with a persistent disk. [`../render.yaml`](../ren
    - `AIAB_LOG_KEY`: optional, only for the Logs screen; production's log reader key.
    - `AIAB_PROXY_KEY`: optional, only for the Logs screen; the test proxy's shared key. Both keys can be set: the Logs screen then offers both sources.
    - `AIAB_LOG_SERVER_URL` and `AIAB_LOG_SERVER_KEY`: optional; read Prod Agent Logs through the proxy's log server (`logger/`) instead of downloading them. `AIAB_PROXY_SERVER_URL` and `AIAB_PROXY_SERVER_KEY` do the same for Dev Agent Logs. With both of a pair set, this server lists that source's sessions by metadata, gets a run's records already sealed to the box, and downloads no readable log of it; that proxy's own key is then unused. The key is the one the log server holds for this environment's box.
-   - `AIAB_SLACK_EXPORT_KEY`: optional, only for the Logs screen; the key that opens a provisioned Slack export bundle (`AIAB_SLACK_BUNDLE`, default `ui/data/slack-export.enc`). Slack Logs is then read from the bundle, opened at every start.
+   - `AIAB_SLACK_EXPORT_KEY`: optional, only for the Logs screen; the key that opens the committed Slack export bundle (`ui/data/slack-export.enc`; `AIAB_SLACK_BUNDLE` overrides the path). Slack Logs is then read from the bundle, opened at every start.
    - `AIAB_SLACK_EXPORT`: optional; a folder of the Slack export read in place instead of the bundle (a laptop setting).
    - `AIAB_PLANT_HUB_URL` and `AIAB_PLANT_HUB_KEY`: optional, only for the Logs screen; the address of the RSI plant's hub (its read API) and a reader's token for it. The hub's list of runs is then kept in `AIAB_LOGS_DIR/plant`, by metadata only, and asked for again every five minutes; no file of a run is kept. A run's records are fetched from the hub only when an agreement runs on it, and written a record at a time ([`server/planthub.py`](server/planthub.py)). `AIAB_PLANT_EXPORT` names a folder of plant exports to read in place instead, when no hub is set.
    - `AIAB_MAX_SEND_MB`: optional, default `50`; the most a run may send, in MB of records. The plan builder's session picker shows each session's size and the total against it and takes no tick past it, a save over it is refused, and so is a run's start (sizes change after signing). A run sends the sessions the agreement's Log Source names: none named, none sent. The export and submit steps hold every record of a run in memory at once, about 4 MB for each MB sent; `0` lifts the limit.
-   - `AIAB_GITHUB_EXPORT_KEY`: optional, only for the Logs screen; the key that opens a provisioned GitHub export bundle (`AIAB_GITHUB_BUNDLE`, default `ui/data/github-export.enc`). `AIAB_GITHUB_EXPORT` names a folder to read in place instead.
+   - `AIAB_GITHUB_EXPORT_KEY`: optional, only for the Logs screen; the key that opens the committed GitHub export bundle (`ui/data/github-export.enc`; `AIAB_GITHUB_BUNDLE` overrides the path). `AIAB_GITHUB_EXPORT` names a folder to read in place instead.
 3. Apply. Render builds the image and starts it; the first start clones the repository onto the disk at `/data/repo` (and adds the local accounts from `UI_BOOTSTRAP_ACCOUNTS`, if set).
 4. Open the service URL, log in, and submit each party's public key on a Sign screen, as locally.
 
@@ -209,7 +211,7 @@ docker run --rm -p 8090:8090 -v /path/to/origin.git:/origin.git -v aiab-data:/da
 
 Environment, for any host: `AIAB_AGREEMENTS_DIR` (default `../agreements`), `AIAB_GIT_DIR` (the repository key submissions push from, default the checkout), `AIAB_DEPLOY_BASE` (base branch for key PRs, default `production`), `AIAB_TRUST_FILE` (default the checkout's `static/aiab/baked/trust.json`; set it to a dev trust file for local signing with dev keys), `AIAB_BOX_URL` (default the host in the release pins), `AIAB_RUNS_DIR`, `AIAB_DEMO_KEYS`, `AIAB_RELEASE_FILE`, `AIAB_PUSH_DRAFTS`, `AIAB_AUTO_PULL` (fast-forward the checkout to its remote branch every minute when clean; on by default on Render), `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (WorkOS or other OpenID Connect login; `OIDC_PROVIDER_NAME`, default `WorkOS`, names it on the login page; `OIDC_GROUP`, off by default; `OIDC_SCOPES`, default `openid profile email`; `UI_ADMINS_FILE`, default `ui/admins.json`; `UI_LAB_EMAILS` and `UI_AUDITOR_EMAILS`, unset by default, the only emails the provider signs in and their party; `UI_ACCOUNTS_FILE`, default `ui/accounts.json`, holds local password accounts, which work with or without the provider), `UI_SESSION_SECRET` (random per start if unset). The container's entrypoint sets the path variables from `AIAB_DATA` (default `/data`). No private signing key is ever configured on the server.
 
-## Integration contract with the box (from master, Jon)
+## Integration contract with the box
 
 The UI owns drafting, review, preview, offline signature collection and run/report
 presentation. It remains outside the enclave image. The active target is section 4
@@ -239,18 +241,17 @@ pinned measurements.
 
 ### Existing live Render service
 
-`https://aiab-ui-latest.onrender.com` is service `srv-db911ck9v7es73e644o0`
-in workspace `tea-db8urpei0phs7393qci0`. This existing service is **image-backed**,
-not Git-backed: `master` reaches it only through the image workflow below, and
+`https://aiab-ui-latest.onrender.com` is a Render service in Lucid's workspace. It is **image-backed**,
+not Git-backed: `production` reaches it only through the image workflow below, and
 changing `render.yaml` does nothing to it.
 The blueprint above describes a separate Git-backed setup.
 
 The image is `ghcr.io/lucid-computing/aiab-ui` (private), built by
-[`build-ui-image.yml`](../.github/workflows/build-ui-image.yml) on every push to `master`
+[`build-ui-image.yml`](../.github/workflows/build-ui-image.yml) on every push to `production`
 that touches what `ui/Dockerfile` copies (or by hand: Actions, *Build agreement UI image*,
 *Run workflow*). It is tagged with the commit and `latest`, and the workflow then calls
 the service's deploy hook (repository secret `RENDER_DEPLOY_HOOK_URL`) with the exact
-digest. Render pulls it with registry credential `Lucid AIAB UI (derpyplops)`. After a
+digest. Render pulls it with a registry credential stored in Render. After a
 deploy, test `/runs` through offline report verification and check `/logs`. Preserve `/data` and the
 existing service environment; do not replace its disk to refresh a deployment.
 
@@ -279,7 +280,7 @@ is a failure, never an all-clear and never silently retried with a larger budget
 ### Live dev environment
 
 The dev UI is https://aiab-ui-dev.onrender.com, Render service
-`srv-dbi77gvb9u1s73dafbp0`, in the existing project's `dev` environment. It has
+in the existing project's `dev` environment. It has
 its own 1 GB disk at `/data`. The image is `ghcr.io/lucid-computing/aiab-ui:dev`;
 `AIAB_CHECKOUT_BRANCH` and `AIAB_DEPLOY_BASE` are both `dev`.
 The build workflow uses the repository secret `RENDER_DEPLOY_HOOK_URL_DEV` when
