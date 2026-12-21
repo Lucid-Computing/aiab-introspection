@@ -350,12 +350,15 @@ def test_a_signed_plan_offers_re_sign_and_signature_actions_return_to_the_button
 
 
 def test_in_edit_mode_sign_goes_to_the_sign_screen_because_the_builder_saves_in_its_frame(
-    client, tmp_path
+    client, tmp_path, monkeypatch
 ):
+    # The fixture's Log Source names no session, which holds signing back (sign_hold).
+    monkeypatch.setattr(ui.pv, "sign_hold", lambda plan: None)
     (tmp_path / "agreements/bio/signatures/lab.sig").unlink()
     assert client.post("/a/bio/plan/edit", data={"next": "/a/bio/plan"}).status_code == 303
     plan = client.get("/a/bio/plan?edit=1").text
-    assert "quick-sign" not in plan and 'href="/a/bio/sign">Sign</a>' in plan
+    assert "quick-sign" not in plan and 'id="plan-sign" href="/a/bio/sign">Sign</a>' in plan
+    assert 'id="plan-sign-held" disabled hidden>' in plan
     ui.editing.clear("bio")
 
 
@@ -552,15 +555,16 @@ def test_the_header_links_run_from_how_it_works_to_runs(client):
     assert at == sorted(at)
 
 
-def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_path):
+def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_path, monkeypatch):
     """While editing, the plan page's Save button drives the builder frame (plan.js) and
     leaving with unsaved changes asks first; the frame itself shows no Save button."""
+    monkeypatch.setattr(ui.pv, "sign_hold", lambda plan: None)  # the fixture names no session
     (tmp_path / "agreements/bio/signatures/lab.sig").unlink()
     (tmp_path / "agreements/bio/signatures/auditor.sig").unlink()
     page = client.post("/a/bio/plan/edit", follow_redirects=True).text
     assert '<script src="/assets/plan.js?v=' in page
     save = page.index('<button class="btn btn--primary" id="plan-save" disabled>Save</button>')
-    sign = page.index('<a class="btn btn--primary" href="/a/bio/sign">Sign</a>')
+    sign = page.index('<a class="btn btn--primary" id="plan-sign" href="/a/bio/sign">Sign</a>')
     assert save < sign
     assert 'id="plan-save-note" role="status"' in page
     assert client.get("/assets/plan.js").status_code == 200

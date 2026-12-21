@@ -10,7 +10,7 @@ import { setModels } from "./plan/ops";
 import { type Plan, PlanSchema } from "./plan/types";
 import { validatePlan } from "./plan/validate";
 
-const params = new URLSearchParams(window.location.search);
+const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
 /** The agreement id, or null in standalone mode. */
 export const AGREEMENT: string | null = params.get("agreement");
 export const READONLY = params.get("readonly") === "1";
@@ -22,7 +22,18 @@ export interface ServerPlan {
   frozen: boolean;
   issue: string | null;
   issues: ServerIssue[];
+  /** The server's sign checks for this version (plan_view.sign_hold, sign_caution). */
+  checks: SignChecks;
 }
+/** Why the site does not sign the saved version yet, and what to check before signing it. */
+export interface SignChecks {
+  hold: string | null;
+  caution: string | null;
+}
+const checksOf = (body: { hold?: unknown; caution?: unknown }): SignChecks => ({
+  hold: typeof body.hold === "string" && body.hold ? body.hold : null,
+  caution: typeof body.caution === "string" && body.caution ? body.caution : null,
+});
 export interface ServerIssue {
   message: string;
   node?: string | null;
@@ -50,10 +61,13 @@ export async function loadAgreement(id: string): Promise<ServerPlan> {
     frozen: Boolean(body.frozen),
     issue: body.issue ?? null,
     issues: Array.isArray(body.issues) ? body.issues : [],
+    checks: checksOf(body),
   };
 }
 
-export type SaveResult = { ok: true; digest: string } | { ok: false; message: string; issues: ServerIssue[] };
+export type SaveResult =
+  | { ok: true; digest: string; checks: SignChecks }
+  | { ok: false; message: string; issues: ServerIssue[] };
 
 export async function saveAgreement(id: string, plan: Plan, expect: string): Promise<SaveResult> {
   const r = await fetch(url(id), {
@@ -63,7 +77,7 @@ export async function saveAgreement(id: string, plan: Plan, expect: string): Pro
     body: JSON.stringify({ plan, expect }),
   });
   const body = await r.json().catch(() => ({}));
-  if (r.ok) return { ok: true, digest: String(body.digest) };
+  if (r.ok) return { ok: true, digest: String(body.digest), checks: checksOf(body) };
   if (r.status === 401) return { ok: false, message: "Your session expired. Sign in again, then save.", issues: [] };
   return { ok: false, message: body.error ?? `The server answered ${r.status}`, issues: body.issues ?? [] };
 }

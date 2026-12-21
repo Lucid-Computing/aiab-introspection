@@ -195,6 +195,7 @@ label.choice { display: flex; gap: var(--space-3); align-items: baseline; font-f
 /* ---- flash messages breathe ---- */
 .page > .form-message { margin: var(--space-2) 0 var(--space-10); }
 .form-message.warn { border: 1px solid var(--warn); color: var(--warn); }
+.btn[hidden] { display: none; }
 
 
 /* ---- dropdown bodies: same inset as the title, on every screen ---- */
