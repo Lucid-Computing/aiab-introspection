@@ -28,8 +28,10 @@ from aiab.baked.bundle import (
     restrictions,
     write_certificate,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
+from server import released
 from server.config import Settings
 
 PARTIES: tuple[str, ...] = ("lab", "auditor")
@@ -50,11 +52,12 @@ NODE_LABELS = {
     "input_logs": "Log Source",
     "filter_logs": "Filter",
     "combine_logs": "AND / OR",
-    "classifier": "Classifier",
+    # One block to a person, in two modes (ui/playground/src/plan/ops.ts, LlmMode).
+    "classifier": "Auditor LLM",
     "run_python": "Run Python",
-    "run_llm": "Run LLM",
-    "final_report": "Report (old)",
-    "records_report": "Report",
+    "run_llm": "Auditor LLM",
+    "final_report": "Report",
+    "records_report": "Records report",
 }
 RECORD_FIELD_NAMES = {
     "id": "record id",
@@ -106,6 +109,60 @@ class PlanView:
     def discloses(self) -> str | None:
         return discloses_records(self.plan)
 
+    @property
+    def hold(self) -> str | None:
+        """Why this site does not sign this version though the box would accept it."""
+        return sign_hold(self.plan)
+
+    @property
+    def caution(self) -> str | None:
+        """What to check before signing; signing stays open."""
+        return sign_caution(self.plan)
+
+    @property
+    def leaves(self) -> dict | None:
+        """What leaves the box, for the plan and Sign pages (server/released.py)."""
+        return released.for_page(self.plan)
+
+
+# The Auditor LLM's prompt in a new agreement made without a description (template/plan.json;
+# the builder's lint.ts holds the same text).
+TEMPLATE_INSTRUCTIONS = "TODO: the behaviour this audit looks for, as a yes/no question"
+
+
+def _nodes(plan: Any) -> list[dict[str, Any]]:
+    nodes = plan.get("nodes") if isinstance(plan, dict) else None
+    return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+
+
+def sign_hold(plan: Any) -> str | None:
+    """Why signing is held back, or None. A run from this site sends only the sessions the
+    Log Source names, and starts no run when it names none (runs.plan_sessions), so a plan
+    that names none could never run. It is held back before anyone signs it."""
+    source = next((n for n in _nodes(plan) if n.get("type") == "input_logs"), None)
+    if source is None:
+        return None  # the box rejects a plan without one; that verdict is shown instead
+    config = source.get("config")
+    flt = config.get("filter") if isinstance(config, dict) else None
+    if isinstance(flt, dict) and flt.get("sessions"):
+        return None
+    return f'Log Source "{source.get("title") or source.get("id")}" has no session ticked'
+
+
+def sign_caution(plan: Any) -> str | None:
+    """A warning for the plan and Sign pages when an Auditor LLM still has the template's
+    placeholder prompt. Signing stays open: the parties may mean to sign it as it is."""
+    for n in _nodes(plan):
+        config = n.get("config")
+        if n.get("type") != "classifier" or not isinstance(config, dict):
+            continue
+        if str(config.get("instructions") or "").strip() == TEMPLATE_INSTRUCTIONS:
+            return (
+                f'Auditor LLM "{n.get("title") or n.get("id")}" still has the template\'s'
+                " placeholder prompt"
+            )
+    return None
+
 
 def discloses_records(plan: Any) -> str | None:
     """One line for the plan and Sign pages when the plan's Report includes records, the
@@ -143,6 +200,12 @@ def load_trust(settings: Settings) -> dict[str, Any]:
         if trust is not None:
             return trust
     return decode(settings.trust_file.read_bytes())
+
+
+def model_ids(trust: dict[str, Any]) -> list[str]:
+    """The models a plan may name, as the box's own code lists them for this trust file
+    (aiab.baked.models): the pinned model first. Empty for a trust file that pins none."""
+    return [m["id"] for m in allowed_models(trust)] if trust.get("model") else []
 
 
 def agreement_state(
@@ -463,7 +526,14 @@ def write_signature(
             "no certificate: paste the JSON line your root made for this signing key"
             " (sign_digest.py certify)"
         )
-    plan_digest = file_digest(bundle_files(settings.plan_dir))
+    files = bundle_files(settings.plan_dir)
+    try:
+        hold = sign_hold(decode(files[PLAN_FILE]))
+    except (AuditError, KeyError):
+        hold = None  # a plan that does not decode fails the box's own checks
+    if hold:
+        return "invalid", f"not ready to sign: {hold}"
+    plan_digest = file_digest(files)
     trust = load_trust(settings)
     try:
         signing_key = certified_key(parsed, role, trust)
@@ -745,6 +815,8 @@ def lab_sign(
         return "error", f"the plan does not load ({type(exc).__name__})"
     if view.issue:
         return "error", f"the box would reject this plan ({view.issue})"
+    if view.hold:
+        return "error", f"not ready to sign: {view.hold}"
     if shown_digest is not None and shown_digest != view.digest:
         return "error", "the plan changed since this page was loaded; check it and sign again"
     # A signature under a rotated root no longer verifies, so it is not "ok" and is re-made.
@@ -882,6 +954,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": view.public_keys,
                     "error": None,
                     "issue": view.issue,
+                    "hold": view.hold,
                 }
             )
         except Exception as exc:  # noqa: BLE001 - one broken folder must not hide the others
@@ -897,6 +970,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": {},
                     "error": str(exc),
                     "issue": None,
+                    "hold": None,
                 }
             )
     return rows
@@ -925,8 +999,9 @@ def new_agreement(
     no history).
 
     The description is optional. From the template, a description given becomes the plan's
-    description and the Filter's yes/no question; without one the baseline plan is kept
-    as it is. A copy keeps the plan as it was, with the new name. Returns (errors, id).
+    description and the Auditor LLM's question, and its first line the Auditor LLM's title;
+    without one the baseline plan is kept as it is. A copy keeps the plan as it was, with the
+    new name. Returns (errors, id).
     """
     errors: list[str] = []
     plan_id = form.get("plan_id", "").strip()
@@ -959,8 +1034,10 @@ def new_agreement(
     plan["title"] = problem.splitlines()[0][:120] if problem else plan_id
     if origin is None and problem:
         for node in plan["nodes"]:
-            if node["type"] == "filter_logs" and node["config"].get("mode") == "llm":
-                node["config"]["llm"]["question"] = problem
+            if node["type"] == "classifier":
+                node["config"]["instructions"] = problem
+                # The plan schema sets no length for a block title; 120 as for the plan's.
+                node["title"] = problem.splitlines()[0][:120]
     path.write_bytes(canonical(plan) + b"\n")
     history = target / HISTORY_FILE
     if history.is_file():
@@ -987,7 +1064,7 @@ SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 
 def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     """The 44-character base64 form of an Ed25519 public key (what trust.json holds), from
-    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as 1Password and
+    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as password managers and
     ssh-keygen print it. Returns (key, None) or (None, why it is neither). The trust file
     itself is never written by the UI: a key changes through a pull request."""
     import base64
@@ -1015,7 +1092,7 @@ def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     except Exception:  # noqa: BLE001 - any decoding or key error means "not a key"
         return None, (
             "that is not an Ed25519 public key: expected the 44-character line ending in =,"
-            " or the ssh-ed25519 line from 1Password"
+            " or the ssh-ed25519 line from your password manager"
         )
     return base64.b64encode(raw).decode(), None
 

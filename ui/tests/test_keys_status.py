@@ -1,3 +1,5 @@
+import asyncio
+import dataclasses
 import subprocess
 import time
 
@@ -11,6 +13,23 @@ def test_key_summary_names_the_github_failure():
     label, tone, busy = ds._key_summary(info, False, "HTTP 401, token rejected for /x")
     assert "401" in label and "copy" in label
     assert tone == "bad" and not busy
+
+
+def test_no_token_asks_github_nothing_and_says_nothing(monkeypatch):
+    monkeypatch.setattr(ds, "_has_token", False)
+    monkeypatch.setattr(ds, "_answers", {})
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("GitHub was asked without a token")
+
+    monkeypatch.setattr(ds, "_fetch", boom)
+    settings = load_settings()
+    keys = asyncio.run(ds.keys(settings, {"lab": "L", "auditor": "A"}, None))
+    assert not keys["github"]
+    for party, info in keys["parties"].items():
+        assert info["label"] == "" and info["tone"] == "" and not info["busy"]
+        assert info["ui"] == {"lab": "L", "auditor": "A"}[party]
+    assert keys["ready"]
 
 
 def test_production_trust_cached_reads_the_last_answer(monkeypatch):
@@ -90,3 +109,37 @@ def test_set_aside_stashes_local_changes_so_the_copy_can_catch_up(tmp_path):
         "set aside by the agreement UI"
         in subprocess.run(["git", "stash", "list"], cwd=copy, capture_output=True, text=True).stdout
     )
+
+
+def test_key_pull_request_into_another_branch_is_not_this_servers(monkeypatch):
+    """Production must not read dev's merged key pull request as a key on its way."""
+
+    def pr(number, base, branch):
+        return {
+            "number": number,
+            "html_url": f"https://github.com/o/r/pull/{number}",
+            "state": "closed",
+            "merged_at": "2026-11-10T06:08:42Z",
+            "base": {"ref": base},
+            "head": {"ref": branch, "sha": f"sha{number}"},
+            "merge_commit_sha": f"merge{number}",
+        }
+
+    prs = [pr(57, "dev", "keys/auditor-new"), pr(40, "production", "keys/auditor-old")]
+
+    async def fake_get(client, path, params=None, raw=False):
+        return prs if path.endswith("/pulls") else {"workflow_runs": []}
+
+    monkeypatch.setattr(ds, "_get", fake_get)
+    matches = lambda ref: ref.startswith("keys/auditor-")  # noqa: E731
+    base = load_settings()
+
+    production = dataclasses.replace(base, repo="o/r", deploy_base="production")
+    found = asyncio.run(ds._pull_request(production, None, matches))
+    assert found["pr"]["number"] == 40
+
+    dev = dataclasses.replace(base, repo="o/r", deploy_base="dev")
+    assert asyncio.run(ds._pull_request(dev, None, matches))["pr"]["number"] == 57
+
+    elsewhere = dataclasses.replace(base, repo="o/r", deploy_base="master")
+    assert asyncio.run(ds._pull_request(elsewhere, None, matches)) is None

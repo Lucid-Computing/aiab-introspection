@@ -12,10 +12,6 @@ VERIFIED:
 
 UNVERIFIED:
 
-PRECEDENT:
-
-CONFIDENCE:
-
 ## Screenshots
 
 Only when they show what words can't; delete this section otherwise.

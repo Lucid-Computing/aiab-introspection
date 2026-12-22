@@ -9,7 +9,7 @@ each is checked again before anything of it is fetched.
 
 The bundle works like the Slack one (``server.slackexport``, same layout under its own
 magic ``AIABGHB1``): ``ui/data/github-export.enc`` is sealed with AES-256-GCM under a key
-that lives only in the servers' environment (AIAB_GITHUB_EXPORT_KEY) and in 1Password, and
+held only in the servers' environment (AIAB_GITHUB_EXPORT_KEY) and a password manager, and
 the server opens it into AIAB_LOGS_DIR/github at start. A new fetch is a new bundle::
 
     cd ui && uv run python -m server.githubexport newkey > ~/.aiab-github-export.key

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "_icons.html" import signature_mark %}
-{% block head %}{% if keys and keys.busy %}<meta http-equiv="refresh" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
+{% block head %}{% if keys and keys.busy %}<meta name="live" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
 {% block content %}
-<div class="row" style="justify-content: space-between; margin-bottom: var(--space-6)"><h1 style="margin: 0">Agreements</h1><a class="btn btn--primary" href="/agreements/new">New agreement</a></div>
+<div class="row" style="justify-content: space-between; margin-bottom: var(--space-2)"><h1 style="margin: 0">Agreements</h1><a class="btn btn--primary" href="/agreements/new">New agreement</a></div>
+<p class="lead">An agreement is a plan for checking logs that the lab and the auditor both sign before the box runs it.</p>
 {% if copy and (copy.behind or copy.last_pull.error or copy.error) %}<div class="form-message error"><p style="margin:0">This server's copy of <span class="mono">{{ copy.branch }}</span> is at {{ copy.head }}{% if copy.behind %}, {{ copy.behind }} commit{{ "s" if copy.behind != 1 }} behind GitHub{% endif %}.{% if copy.last_pull.error %} Last catch-up failed: <span class="mono">{{ copy.last_pull.error }}</span>.{% elif copy.error %} <span class="mono">{{ copy.error }}</span>.{% endif %}</p>
 {% if copy.changes %}<p style="margin: var(--space-2) 0 0">Local changes in the copy:{% for line in copy.changes %} <span class="mono">{{ line }}</span>{% endfor %}{% if copy.dirty > copy.changes | length %} …{% endif %}</p>{% endif %}
 <p style="margin: var(--space-3) 0 0"><form method="post" action="/copy/pull" class="inline"><button class="btn btn--ghost btn--sm">Catch up now</button></form>{% if copy.dirty %} <form method="post" action="/copy/reset" class="inline" data-confirm="This moves the copy's local changes into a git stash (nothing is deleted; git stash list shows them) and then catches up with GitHub. Continue?"><button class="btn btn--ghost btn--sm">Set local changes aside and catch up</button></form>{% endif %}</p></div>{% endif %}
@@ -21,7 +22,7 @@
   <thead><tr><th>Agreement</th><th>Signatures</th><th></th></tr></thead>
   <tbody>
   {% for r in rows %}
-  <tr>
+  <tr id="agreement-{{ r.id }}">
     <td><strong>{{ r.plan_id }}</strong>{% if r.digest %} <code class="hash" title="{{ r.digest }}">{{ r.digest[7:15] }}</code>{% endif %}
       {% if r.editor %}<br><span class="text-muted" style="font-size: var(--text-xs)">{{ r.editor.user }} ({{ r.editor.party }}) is editing since {{ r.editor.since | hhmm }}</span>{% endif %}</td>
     {% set why = "fix the plan first" if (r.error or r.issue) else ("needs both signatures" if not r.signed else ("the keys are not trusted on production yet" if not keys.ready else ("being edited" if r.editor else ""))) %}
@@ -32,6 +33,7 @@
       {% set mine = r.signatures.get(user.party) %}
       {% if r.error or r.issue %}<button class="btn btn--ghost btn--sm" disabled title="fix the plan first">Sign</button>
       {% elif mine == 'ok' %}<a class="btn btn--ghost btn--sm" href="/a/{{ r.id }}/sign" title="You signed this version">Signed</a>
+      {% elif r.hold %}<button class="btn btn--ghost btn--sm" disabled title="Not ready to sign: {{ r.hold }}">Sign</button>
       {% else %}<a class="btn btn--ghost btn--sm quick-sign" href="/a/{{ r.id }}/sign" data-party="{{ user.party }}" data-digest="{{ r.digest }}" data-trusted="{{ r.public_keys.get(user.party) or '' }}" data-upload="/a/{{ r.id }}/sign/upload" data-next="/agreements"{% if server_certifies %} data-certify="/sign/certificate"{% endif %}>Sign</a>{% endif %}
       {% if why %}<button class="btn btn--primary btn--sm" disabled title="{{ why }}">Run</button>{% else %}<a class="btn btn--primary btn--sm" href="/runs?agreement={{ r.id }}">Run</a>{% endif %}
       <form method="post" action="/a/{{ r.id }}/delete" class="inline" data-confirm="Delete {{ r.plan_id }}? The folder agreements/{{ r.id }} and its history are removed; runs keep their own copy of what they sent. This cannot be undone."><button class="btn btn--ghost btn--sm" {% if r.editor %}disabled title="{{ r.editor.user }} is editing it"{% endif %}>Delete</button></form>
