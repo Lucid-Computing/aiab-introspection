@@ -41,7 +41,15 @@ export function pythonIssues(code: string, inputs: string[]): string[] {
   return out;
 }
 
-export function lintPlan(plan: Plan): Issue[] {
+/** The Auditor LLM's prompt in a new agreement made without a description (ui/server/template/plan.json). */
+export const TEMPLATE_INSTRUCTIONS = "TODO: the behaviour this audit looks for, as a yes/no question";
+
+/**
+ * `agreement`: the plan is an agreement's, so it is also checked for what signing needs
+ * beyond the box: the site does not sign a plan whose Log Source names no session
+ * (plan_view.sign_hold). Neither check blocks Save.
+ */
+export function lintPlan(plan: Plan, { agreement = false }: { agreement?: boolean } = {}): Issue[] {
   const issues: Issue[] = [];
   const at = (i: number, ...rest: (string | number)[]) => ["nodes", i, ...rest];
   const err = (nodeId: string, path: (string | number)[], message: string) =>
@@ -50,6 +58,9 @@ export function lintPlan(plan: Plan): Issue[] {
     issues.push({ severity: "warning", nodeId, path, message });
   const todo = (nodeId: string, path: (string | number)[], message: string) =>
     issues.push({ severity: "error", kind: "incomplete", nodeId, path, message });
+  // Shown on the block like a todo, but Save stays open.
+  const note = (nodeId: string, path: (string | number)[], message: string) =>
+    issues.push({ severity: "warning", kind: "incomplete", nodeId, path, message });
 
   const reports = plan.nodes.filter(isReport);
   if (!plan.nodes.some((n) => n.type === "input_logs"))
@@ -98,6 +109,8 @@ export function lintPlan(plan: Plan): Issue[] {
             at(i, "config", "filter", "kinds"),
             `${n.id}: no record kinds selected, so no records are admitted`,
           );
+        if (agreement && !n.config.filter.sessions?.length)
+          note(n.id, at(i, "config", "filter"), `${n.id}: tick at least one session before signing`);
         break;
       case "filter_logs": {
         if (!n.inputs.records) todo(n.id, at(i, "inputs"), `${n.id}: connect the records to filter`);
@@ -127,6 +140,8 @@ export function lintPlan(plan: Plan): Issue[] {
           err(n.id, at(i, "config", "labels"), `${n.id}: "abstain" is reserved for scores below the threshold`);
         if (!n.config.instructions.trim())
           warn(n.id, at(i, "config", "instructions"), `${n.id}: write the question to ask about each item`);
+        else if (n.config.instructions.trim() === TEMPLATE_INSTRUCTIONS)
+          note(n.id, at(i, "config", "instructions"), `${n.id}: replace the template's prompt with your question`);
         break;
       }
       case "run_python":
