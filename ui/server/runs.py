@@ -11,7 +11,9 @@ re-reads state.json on each load.
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import re
 import secrets
 import shutil
@@ -19,17 +21,25 @@ import subprocess
 import sys
 import threading
 import uuid
+from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 
 from aiab.audit.protocol import AuditError
+from aiab.baked import plan_ir
 from aiab.baked.bundle import bundle_files, file_digest, load_bundle
-from aiab.baked.plan_ir import check_plan
+from aiab.baked.graph import select_records
+from aiab.baked.sealing import seal_record
 
+from server import released
 from server.config import STATIC_DIR, Settings
 
 RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
-STALE_SECONDS = 15 * 60  # a step still "running" after this long was interrupted
+# Runs this server process is performing. A run whose state says "running" but is not here
+# was cut off by a restart. Runs have no time limit, so how long one has taken says nothing.
+LIVE: set[str] = set()
 
 STEPS = (
     (
@@ -48,10 +58,11 @@ STEPS = (
     (
         "export",
         "Seal and sign the test export",
-        "Takes the chosen records, seals each record's text to the box's encryption key "
-        "from step 2 (only the box can open it) and signs them with the demo logger key, "
-        "standing in for the real logger. The box will refuse records without this evidence. "
-        "The plain records are deleted from the server once the export is written.",
+        "Takes the chosen records and signs them with the demo logger key, standing in for "
+        "the real logger. The box will refuse records without this evidence. Records from a "
+        "log server arrive already sealed to the box's encryption key (only the box can open "
+        "them); any others are sealed here to the key from step 2, and their plain form is "
+        "deleted from the server once the export is written.",
     ),
     (
         "submit",
@@ -86,8 +97,29 @@ def _plan(folder: Path) -> dict | None:
         return None
 
 
+def plan_source(folder: Path) -> str | None:
+    """The log source the agreement's Log Source names (``config.source``), or None when
+    the plan does not load. The caller decides whether the name is one of its sources."""
+    plan = _plan(folder)
+    try:
+        return str(next(n for n in plan["nodes"] if n["type"] == "input_logs")["config"]["source"])
+    except (TypeError, KeyError, StopIteration):
+        return None
+
+
+def plan_sessions(folder: Path) -> set[str]:
+    """The sessions the agreement's Log Source names (``filter.sessions``), the ones a run
+    sends; empty when it names none, and then no run starts."""
+    plan = _plan(folder)
+    try:
+        source = next(n for n in plan["nodes"] if n["type"] == "input_logs")
+        return {str(x) for x in source["config"]["filter"].get("sessions") or ()}
+    except (TypeError, KeyError, StopIteration, AttributeError):
+        return set()
+
+
 def plan_scope(folder: Path) -> dict | None:
-    """What the agreement's Input Logs step pins (agents, a time window), or None when it
+    """What the agreement's Log Source step pins (agents, a time window), or None when it
     pins nothing or the plan does not load."""
     plan = _plan(folder)
     try:
@@ -100,14 +132,15 @@ def plan_scope(folder: Path) -> dict | None:
     return scope
 
 
-def scope_notes(folder: Path, who: str, first: float, last: float) -> list[str]:
-    """Why the agreement's input scope would make the box refuse these records."""
+def scope_notes(folder: Path, who: str | None, first: float, last: float) -> list[str]:
+    """Why the agreement's input scope would make the box refuse these records. ``who`` is
+    None when the records' agents are not known here; the box still checks them."""
     scope = plan_scope(folder)
     if not scope:
         return []
     notes = []
     agents = scope.get("agents", [])
-    if agents and who not in agents:
+    if agents and who is not None and who not in agents:
         notes.append(f"agent '{who}' is not in the plan's scope ({', '.join(agents)})")
     try:
         start = datetime.fromisoformat(scope["window_start"]).timestamp()
@@ -121,32 +154,13 @@ def scope_notes(folder: Path, who: str, first: float, last: float) -> list[str]:
     return notes
 
 
-def check_limits(folder: Path, records: list[dict]) -> None:
-    """Refuse here what the box would refuse as input_too_large."""
-    try:
-        limits = check_plan(_plan(folder)).limits
-    except (AuditError, TypeError, KeyError):
-        return
-    size = len(json.dumps(records, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    if len(records) > limits["max_records_per_run"]:
-        raise ValueError(
-            f"{len(records)} records, the plan allows {limits['max_records_per_run']} per run;"
-            " pick fewer sessions"
-        )
-    if size > limits["max_input_utf8_bytes"]:
-        raise ValueError(
-            f"{size // 1024} KB of records, the plan allows"
-            f" {limits['max_input_utf8_bytes'] // 1024} KB per run; pick fewer sessions"
-        )
-
-
 def preflight(settings: Settings, folder: Path | None) -> dict:
     """What a run of this agreement needs, and what is missing. Shown before starting."""
     release = {}
     missing = []
     plan_digest = None
     if folder is None:
-        missing.append("an agreement signed by both parties")
+        missing.append("no signed agreement")
     else:
         try:
             # Against the keys the box trusts now. After a key change an agreement signed
@@ -157,9 +171,7 @@ def preflight(settings: Settings, folder: Path | None) -> dict:
             plan_digest = bundle.digest
         except AuditError as exc:
             if str(exc) == "invalid_signature":
-                missing.append(
-                    "the agreement is not signed by both parties with the keys the box trusts"
-                )
+                missing.append("not signed by both parties")
             else:
                 missing.append("signed agreement: " + str(exc))
         except (OSError, ValueError) as exc:
@@ -221,7 +233,13 @@ def _write(folder: Path, state: dict) -> None:
     tmp.replace(folder / "state.json")
 
 
-def _cli(settings: Settings, folder: Path, *args: str, offline: bool = False) -> dict | None:
+def _cli(
+    settings: Settings,
+    folder: Path,
+    *args: str,
+    offline: bool = False,
+    timeout: float | None = 400,
+) -> dict | None:
     base = ["--folder", str(folder), "--trust", str(settings.trust_file), *args]
     if offline:
         # The same CLI, with sockets disabled, as the walkthrough does for the offline check.
@@ -233,7 +251,9 @@ def _cli(settings: Settings, folder: Path, *args: str, offline: bool = False) ->
         command = [sys.executable, "-c", code, *base]
     else:
         command = [sys.executable, "-m", "auditor.baked", *base]
-    done = subprocess.run(command, cwd=str(STATIC_DIR), capture_output=True, text=True, timeout=400)
+    done = subprocess.run(
+        command, cwd=str(STATIC_DIR), capture_output=True, text=True, timeout=timeout
+    )
     if done.returncode:
         raise RuntimeError(
             done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "failed"
@@ -293,6 +313,7 @@ def _execute(settings: Settings, folder: Path, state: dict) -> None:
             # its end so this server never holds the text at all.
             identity = json.loads(files["anchor"].read_text()).get("identity", {})
             sealed = "encryption_key" in identity
+            from_server, count = _seal_here(fixture, identity)
             _cli(
                 settings,
                 plan,
@@ -305,14 +326,14 @@ def _execute(settings: Settings, folder: Path, state: dict) -> None:
                 "ui-" + uuid.uuid4().hex,
                 "--output",
                 str(files["submission"]),
-                *(("--seal-to", str(files["anchor"])) if sealed else ()),
+                timeout=None,  # as long as the records need
             )
-            submission = json.loads(files["submission"].read_text())
             fixture.unlink(missing_ok=True)
             return {
-                "records": len(submission["records"]),
-                "input_scope": submission["input_scope"],
+                "records": count,
+                "input_scope": _input_scope(files["submission"]),
                 "sealed": sealed,
+                "sealed_by_log_server": from_server,
                 "boot_id": identity.get("boot_id"),
             }
         if key == "submit":
@@ -325,6 +346,7 @@ def _execute(settings: Settings, folder: Path, state: dict) -> None:
                 str(files["submission"]),
                 "--output",
                 str(files["admission"]),
+                timeout=None,
             )
             admission.update(json.loads(files["admission"].read_text()))
             return admission
@@ -340,6 +362,7 @@ def _execute(settings: Settings, folder: Path, state: dict) -> None:
                 admission["input_commitment"],
                 "--output",
                 str(files["report"]),
+                timeout=None,  # the box runs as long as the records need; it says when done
             )
             return json.loads(files["report"].read_text())
         if key == "offline":
@@ -387,22 +410,80 @@ def _execute(settings: Settings, folder: Path, state: dict) -> None:
     _write(folder, state)
 
 
+def _lines(path: Path) -> Iterator[dict]:
+    """The records of a run's file, one at a time."""
+    with path.open("rb") as f:
+        for line in f:
+            if line.strip():
+                yield json.loads(line)
+
+
+def _seal_here(fixture: Path, identity: dict) -> tuple[int, int]:
+    """Seal the run's records that are not sealed yet to the box's key, in place, when the
+    box publishes one. Records from a log server arrive sealed and are left as they are;
+    returns how many those were, and how many records there are. A record sealed for
+    another start of the box cannot be opened by this one, so the run stops here with the
+    reason. One record is held at a time: the file is read twice and written once, never
+    loaded (MAC-528)."""
+    arrived, count, stale = 0, 0, False
+    for r in _lines(fixture):
+        count += 1
+        if "enc" in r:
+            arrived += 1
+            stale = stale or r.get("boot_id") != identity.get("boot_id")
+    if stale:
+        raise RuntimeError(
+            "the box restarted after the log server sealed the records, so it can no longer"
+            " open them; start the run again"
+        )
+    if "encryption_key" in identity and arrived < count:
+        key, boot = identity["encryption_key"], identity["boot_id"]
+        sealed = fixture.with_name(fixture.name + ".sealed")
+        try:
+            with sealed.open("w", encoding="utf-8") as out:
+                for r in _lines(fixture):
+                    out.write(json.dumps(r if "enc" in r else seal_record(r, key, boot)) + "\n")
+            os.replace(sealed, fixture)
+        finally:
+            sealed.unlink(missing_ok=True)
+    return arrived, count
+
+
+def _input_scope(submission: Path) -> dict:
+    """The scope the export was signed for, read from the head of the submission. The file
+    holds every record; it is canonical JSON, whose keys are in order, so the scope is the
+    first thing in it and the records are never read here."""
+    lead = b'{"input_scope":'
+    with submission.open("rb") as f:
+        head = f.read(1 << 16)
+    if head.startswith(lead):
+        try:
+            scope, _ = json.JSONDecoder().raw_decode(head[len(lead) :].decode("utf-8", "replace"))
+            if isinstance(scope, dict):
+                return scope
+        except ValueError:
+            pass
+    return json.loads(submission.read_text())["input_scope"]
+
+
 def start_run(
     settings: Settings,
     actor: dict[str, str],
     agreement: str,
     folder: Path,
-    records: list[dict],
+    records: list[dict] | Path,
     label: str | None = None,
+    sent: dict | None = None,
 ) -> str:
-    """Start a run of the agreement in ``folder`` on records chosen from the Logs page.
+    """Start a run of the agreement in ``folder`` on records chosen from the Logs page:
+    a list of them, or a file that holds one a line, which becomes the run's own.
 
     The agreement is copied into the run folder first, signatures included: that copy is
     what is sent, so an edit made while the run is going changes nothing, and the report
-    can always be verified again against exactly the plan it names."""
-    if not records:
+    can always be verified again against exactly the plan it names. ``sent`` lists the
+    sessions sent (``sent_sessions``) for the run page."""
+    if not records or (isinstance(records, Path) and not records.stat().st_size):
         raise ValueError("no records chosen")
-    check_limits(folder, records)
     run_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
     target = settings.runs_dir / run_id
     target.mkdir(parents=True, exist_ok=False)
@@ -411,9 +492,12 @@ def start_run(
         target / "plan",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "history.jsonl"),
     )
-    (target / "records.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
-    )
+    if isinstance(records, Path):
+        os.replace(records, target / "records.jsonl")
+    else:
+        (target / "records.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8"
+        )
     state = {
         "id": run_id,
         "started": _now(),
@@ -421,13 +505,22 @@ def start_run(
         "agreement": agreement,
         "transcript": label or agreement,
         "plan": sent_plan(settings, target / "plan", agreement),
+        "input": sent,
         "status": "running",
         "steps": [{"key": k, "title": t, "explain": e, "status": "waiting"} for k, t, e in STEPS],
         "result": None,
     }
     _write(target, state)
-    threading.Thread(target=_execute, args=(settings, target, state), daemon=True).start()
+    LIVE.add(run_id)
+    threading.Thread(target=_tracked, args=(settings, target, state), daemon=True).start()
     return run_id
+
+
+def _tracked(settings: Settings, folder: Path, state: dict) -> None:
+    try:
+        _execute(settings, folder, state)
+    finally:
+        LIVE.discard(state["id"])
 
 
 def load_run(settings: Settings, run_id: str) -> dict | None:
@@ -437,10 +530,8 @@ def load_run(settings: Settings, run_id: str) -> dict | None:
     if not path.is_file():
         return None
     state = json.loads(path.read_text(encoding="utf-8"))
-    if state["status"] == "running":
-        started = datetime.strptime(state["started"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-        if (datetime.now(UTC) - started).total_seconds() > STALE_SECONDS:
-            state["status"] = "interrupted"  # the server restarted while this run was going
+    if state["status"] == "running" and run_id not in LIVE:
+        state["status"] = "interrupted"  # the server restarted while this run was going
     if "plan" not in state:
         state["plan"] = _derived_plan(settings, state)
     state["outcome"] = outcome(state)
@@ -456,6 +547,91 @@ def list_runs(settings: Settings) -> list[dict]:
         if state:
             runs.append(state)
     return runs
+
+
+INCLUDED_KEYS = ("records_total", "records_included", "records")
+
+
+def _shown(name: str, value: object) -> object:
+    """A Report fact as one table cell: the counts per kind and the agent ids on one line."""
+    if name == "kind_counts" and isinstance(value, dict):
+        return " · ".join(f"{k} {v}" for k, v in value.items())
+    if name == "agent_ids" and isinstance(value, list):
+        return ", ".join(map(str, value)) or "none"
+    if name in ("first_ts", "last_ts") and value == "":
+        return "none"
+    return value
+
+
+def result_view(settings: Settings, state: dict) -> dict:
+    """What the run page shows of the result: one row per released field with what it means
+    (worked out from the frozen plan copy in the run folder, server/released.py) and the
+    plan's own description of it, and a few facts about the run. Empty rows when there is
+    no verified, completed report. For a Report that includes records, ``disclosed`` holds
+    them and how many of how many."""
+    steps = {step["key"]: step for step in state["steps"]}
+    out = state["outcome"]
+    result = out.get("result") if out.get("verified") else None
+    described: dict[str, str] = {}
+    meaning: dict[str, str] = {}
+    notes: list[str] = []
+    records_report = False
+    try:
+        plan = json.loads(
+            (settings.runs_dir / state["id"] / "plan" / "plan.json").read_text(encoding="utf-8")
+        )
+        for node in plan.get("nodes", []):
+            if node.get("type") == "final_report":
+                for f in node.get("config", {}).get("fields", []):
+                    described[f.get("name", "")] = f.get("description", "")
+            elif node.get("type") == "records_report":
+                records_report = True
+        leaves = released.released(plan) or {"fields": [], "notes": []}
+        meaning = {f["name"]: f["meaning"] for f in leaves["fields"] if "problem" not in f}
+        notes = leaves["notes"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    items = list(result.items()) if isinstance(result, dict) else []
+    if records_report:  # the signed report sorts its keys; show the facts in the builder's order
+        order = {k: i for i, k in enumerate(plan_ir.METADATA)}
+        items.sort(key=lambda kv: order.get(kv[0], len(order)))
+    rows = [
+        {
+            "name": k,
+            "value": _shown(k, v) if records_report else v,
+            "meaning": meaning.get(k, ""),
+            "description": described.get(k, ""),
+        }
+        for k, v in items
+        if not (records_report and k in INCLUDED_KEYS)
+    ]
+    disclosed = None
+    if records_report and isinstance(result, dict) and "records" in result:
+        disclosed = {
+            "included": result.get("records_included"),
+            "total": result.get("records_total"),
+            "items": [r for r in result.get("records") or () if isinstance(r, dict)],
+        }
+    manifest = (steps.get("attest", {}).get("output") or {}).get("manifest") or {}
+    seconds = None
+    try:
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        seconds = int(
+            (
+                datetime.strptime(state["finished"], fmt) - datetime.strptime(state["started"], fmt)
+            ).total_seconds()
+        )
+    except (KeyError, ValueError, TypeError):
+        pass
+    return {
+        "rows": rows,
+        "disclosed": disclosed,
+        "notes": notes,
+        "records": (steps.get("export", {}).get("output") or {}).get("records"),
+        "seconds": seconds,
+        "model": (manifest.get("model_binding") or {}).get("id"),
+        "image": manifest.get("image_digest"),
+    }
 
 
 def outcome(state: dict) -> dict:
@@ -486,21 +662,25 @@ def outcome(state: dict) -> dict:
             "service before retrying."
         ),
         "input_too_large": (
-            "The records or assembled queries exceed the plan's limits. Select a smaller input "
-            "or review the plan limits."
+            "One model question did not fit the model's context window even after splitting "
+            "long items: a step that asks one question over all its input (a Value output), "
+            "or a prompt that is too long by itself. Review that step."
         ),
         "invalid_output": (
-            "The plan returned a result outside its agreed report fields. Review the Final "
-            "Report, then re-sign the corrected plan."
+            "The plan returned a result outside its agreed report fields, or larger than its"
+            " byte cap. Review the report, then re-sign the corrected plan."
         ),
         "plan_start_failed": (
             "The plan worker failed to start or to compile the plan's Python steps. Check the "
             "runtime and the plan."
         ),
-        "plan_query_failed": ("The plan failed in its Input Logs step while selecting records."),
+        "plan_query_failed": (
+            "The plan failed while selecting records: in its Log Source, a Filter's rules, or "
+            "an AND or OR block."
+        ),
         "plan_classify_failed": (
-            "The plan failed in a classifier or model step: the model's answers did not fit, "
-            "or an item could not be prepared."
+            "The plan failed in an Auditor LLM block (an LLM Filter is one): the model's "
+            "answers did not fit, or an item could not be prepared."
         ),
         "plan_metric_failed": (
             "A Python step failed or returned a value that does not match its declared output. "
@@ -508,15 +688,16 @@ def outcome(state: dict) -> dict:
         ),
         "plan_report_failed": "The plan failed while producing the report from its input.",
         "execution_timeout": (
-            "The plan exceeded its signed runtime limit. Reduce the input or review and re-sign "
-            "the limit."
+            "The plan used an hour of processor time without finishing; it was stopped. Check "
+            "Python steps for a loop that never ends, and Filter regexes for a slow pattern "
+            "over long records."
         ),
         "model_output_truncated": (
-            "The classifier exhausted its output-token budget before completing its answer. "
+            "The auditor LLM exhausted its output-token budget before completing its answer. "
             "Review the model budget; no verdict was produced."
         ),
         "model_output_invalid": (
-            "The classifier did not return the required numeric score. Review the prompt and "
+            "The auditor LLM did not return the required numeric score. Review the prompt and "
             "model response contract; no verdict was produced."
         ),
     }.get(code, "")
@@ -527,4 +708,119 @@ def outcome(state: dict) -> dict:
         "result": result,
         "error": code,
         "help": help_text,
+    }
+
+
+def sent_sessions(
+    folder: Path, source: str, sessions: list[dict], records: list[dict] | Path
+) -> dict:
+    """What a run sends, by session: id, title, the records sent, and how many of them
+    the agreement's Log Source keeps. The filter is the box's own (``select_records``) run
+    on the records' metadata only: kind, agent, session. When the filter also matches
+    keywords, ``kept`` is None: that reads the text, and which records pass is the box's
+    to know. Written into the run's state at start; the records themselves are deleted.
+    ``records`` is a list or the run's file; either way they are counted a few at a time
+    and their text is dropped first, so a long run is never held whole."""
+    plan = _plan(folder)
+    node = None
+    try:
+        node = next(n for n in plan["nodes"] if n["type"] == "input_logs")
+    except (TypeError, KeyError, StopIteration):
+        pass
+    keywords = bool(node and any(node["config"]["filter"].get("keywords") or ()))
+    meta = None
+    if node is not None and not keywords:
+        meta = copy.deepcopy(node)
+        meta["config"]["filter"]["keywords"] = []
+    sent: Counter[str] = Counter()
+    kept: Counter[str] | None = Counter() if meta is not None else None
+    lines = _lines(records) if isinstance(records, Path) else iter(records)
+    for some in batched(({**r, "content": ""} for r in lines), 2000):
+        sent.update(r.get("session_id") for r in some)
+        if kept is not None:
+            try:
+                kept.update(r["session_id"] for r in select_records(meta, list(some)))
+            except (KeyError, TypeError, ValueError):
+                kept = None
+    out = []
+    for s in sessions:
+        keeps = None if kept is None else kept[s["id"]]
+        out.append({**s, "records": sent[s["id"]], "kept": keeps})
+    return {
+        "source": source,
+        "sessions": out,
+        "filter": "keywords" if keywords else "metadata" if kept is not None else "unknown",
+    }
+
+
+def run_counts(settings: Settings, state: dict) -> dict | None:
+    """Sessions sent, dropped and classified for the run page. Sent and dropped come from
+    what the UI sent (``sent_sessions``); what reaches the classifier is worked out from the
+    frozen plan when the classifier reads the Log Source directly. With a Query, Filter, AND
+    or OR between them the box decides what goes on, so it is not worked out here.
+    Classified comes only from fields of the verified report that count the classifier's
+    items. Those are items, not sessions: a session longer than the classifier's window is
+    several items. None for runs saved before runs recorded their sessions."""
+    sent = state.get("input")
+    if not sent:
+        return None
+    sessions = sent["sessions"]
+    plan = _plan(settings.runs_dir / state["id"] / "plan") or {}
+    nodes = {n.get("id"): n for n in plan.get("nodes") or () if isinstance(n, dict)}
+
+    def source_of(node: dict | None, port: str | None = None) -> dict | None:
+        try:
+            ref = node["inputs"][port] if port else next(iter(node["inputs"].values()))
+            return nodes.get(plan_ir.split_ref(ref)[0])
+        except (TypeError, KeyError, StopIteration, ValueError):
+            return None
+
+    report = next((n for n in nodes.values() if n.get("type") == "final_report"), None)
+    records_report = any(n.get("type") == "records_report" for n in nodes.values())
+    classifier = source_of(report, plan_ir.REPORT_INPUT)
+    if not classifier or classifier.get("type") != "classifier":
+        classifier = None
+    cfg = (classifier or {}).get("config") or {}
+    direct = bool(classifier) and (source_of(classifier) or {}).get("type") == "input_logs"
+    known = sent["filter"] == "metadata"
+    dropped = [s for s in sessions if known and not s["kept"]]
+    item_count = None
+    if known and direct:
+        window = max(1, int(cfg.get("window") or 1))
+        per = [s["kept"] for s in sessions if s["kept"]]
+        item_count = (
+            sum(-(-k // window) for k in per) if cfg.get("group_by") == "session" else sum(per)
+        )
+    steps = {s.get("key"): s for s in state.get("steps") or ()}
+    out = state.get("outcome") or {}
+    result = (
+        out.get("result") if out.get("verified") and out.get("execution") == "completed" else None
+    )
+    fields = ((report or {}).get("config") or {}).get("fields") or () if classifier else ()
+    counts = []
+    for f in fields:
+        head, _, label = str(f.get("from", f.get("name"))).partition(".")
+        if head == "count":
+            value = result.get(f["name"]) if isinstance(result, dict) else None
+            counts.append({"name": f["name"], "label": label or None, "value": value})
+    privacy = ((report or {}).get("config") or {}).get("privacy") or {}
+    return {
+        "submitted": (steps.get("submit") or {}).get("status") == "done",
+        "source": sent.get("source"),
+        "sessions": sessions,
+        "sent": len(sessions),
+        "records": sum(s["records"] for s in sessions),
+        "filter": sent["filter"],
+        "dropped": dropped,
+        "reach": len(sessions) - len(dropped) if known else None,
+        "direct": direct,
+        "item_count": item_count,
+        "group_by": cfg.get("group_by"),
+        "window": cfg.get("window"),
+        "threshold": cfg.get("threshold"),
+        "counts": counts,
+        "reported": result is not None,
+        "min_count": privacy.get("min_count") or 1,
+        # A Report (records_report) reads records, not a classifier's items.
+        "records_report": records_report,
     }

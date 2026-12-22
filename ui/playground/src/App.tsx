@@ -1,8 +1,9 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AGREEMENT, loadAgreement, READONLY, saveAgreement, type ServerIssue } from "./agreement";
+import { AGREEMENT, loadAgreement, READONLY, saveAgreement, type ServerIssue, type SignChecks } from "./agreement";
 import Canvas from "./components/Canvas";
 import CodePane from "./components/CodePane";
+import { Select } from "./components/fields";
 import Inspector from "./components/Inspector";
 import { badBindings, lintPlan } from "./plan/lint";
 import { SAMPLE_SOURCES, samplePlan } from "./plan/samples";
@@ -21,10 +22,15 @@ interface Server {
   error: string | null;
   /** The box loader's reasons for refusing the last save; cleared by the next edit. */
   refused: Issue[];
+  /** The server's sign checks for the saved version; null until the plan has loaded. */
+  checks: SignChecks | null;
 }
 
 const fromServer = (issues: ServerIssue[]): Issue[] =>
   issues.map((i) => ({ severity: "error", message: i.message, nodeId: i.node ?? undefined, path: i.path }));
+
+/** Inside the plan page's frame: that page holds the Save button and the leave guard (plan.js). */
+const EMBEDDED = typeof window !== "undefined" && window.parent !== window;
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
@@ -40,6 +46,7 @@ export default function App() {
     saving: false,
     error: null,
     refused: [],
+    checks: null,
   });
 
   useEffect(() => {
@@ -62,6 +69,7 @@ export default function App() {
           editable: s.editable && !READONLY,
           loading: false,
           refused: fromServer(s.issues),
+          checks: s.checks,
         }));
       })
       .catch((e: Error) => {
@@ -74,7 +82,7 @@ export default function App() {
     };
   }, []);
 
-  const lint = useMemo(() => lintPlan(plan), [plan]);
+  const lint = useMemo(() => lintPlan(plan, { agreement: Boolean(AGREEMENT) }), [plan]);
   const issues = useMemo(() => [...server.refused, ...lint], [server.refused, lint]);
   const bad = useMemo(() => badBindings(plan), [plan]);
   const located = useMemo(
@@ -95,15 +103,6 @@ export default function App() {
 
   const dirty = Boolean(AGREEMENT) && !server.loading && !server.error && currentCode !== server.savedCode;
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
-
-  useEffect(() => {
     if (selected) setPlanOpen(false);
   }, [selected]);
 
@@ -120,14 +119,43 @@ export default function App() {
     setServer((x) => ({ ...x, saving: true }));
     const r = await saveAgreement(AGREEMENT, plan, server.digest);
     if (r.ok) {
-      setServer((x) => ({ ...x, saving: false, digest: r.digest, savedCode: currentCode, refused: [] }));
-      dispatch({ type: "toast", text: `Saved. New version ${r.digest.slice(7, 19)}…` });
+      setServer((x) => ({
+        ...x,
+        saving: false,
+        digest: r.digest,
+        savedCode: currentCode,
+        refused: [],
+        checks: r.checks,
+      }));
     } else {
       setServer((x) => ({ ...x, saving: false, refused: fromServer(r.issues) }));
       dispatch({ type: "toast", kind: "error", text: r.message });
       if (r.issues.length) dispatch({ type: "select", id: null });
     }
   };
+
+  // Saving is the Save button's job. Leaving with unsaved changes asks first (the plan page
+  // does both when the builder sits in its frame).
+  const canSave = Boolean(AGREEMENT) && server.editable && dirty && nErr === 0 && !server.saving;
+  const saveRef = useRef<() => Promise<void>>(save);
+  saveRef.current = save;
+  const canSaveRef = useRef(canSave);
+  canSaveRef.current = canSave;
+  useEffect(() => {
+    if (!AGREEMENT || !EMBEDDED) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent) return;
+      if (e.data?.type === "aiab-plan-save" && canSaveRef.current) void saveRef.current();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  useEffect(() => {
+    if (!dirty || !server.editable || EMBEDDED) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, server.editable]);
 
   const modified = (key: string) => planToJson(plan) !== planToJson(samplePlan(key));
   const loadSample = (key: string) => {
@@ -166,7 +194,6 @@ export default function App() {
 
   // Which half shows next to the diagram: a block's settings, or the plan as text.
   const pane = Boolean(selected) || planOpen;
-  const canSave = Boolean(AGREEMENT) && server.editable && dirty && nErr === 0 && !server.saving;
   const saveNote = !AGREEMENT
     ? null
     : server.loading
@@ -174,14 +201,23 @@ export default function App() {
       : server.error
         ? server.error
         : !server.editable
-          ? "read only · press Edit this plan above to change it"
+          ? "read only"
           : server.saving
             ? "saving…"
             : dirty
               ? nErr
-                ? "unsaved · fix the errors first"
-                : "unsaved changes"
+                ? "not saved · fix the errors"
+                : "not saved"
               : `saved · ${server.digest.slice(7, 19)}…`;
+  const noteBad = Boolean(server.error) || (dirty && nErr > 0);
+  useEffect(() => {
+    if (!AGREEMENT || !EMBEDDED) return;
+    // hold and caution describe the saved version, so the page's Sign follows saves, not edits.
+    window.parent.postMessage(
+      { type: "aiab-plan", dirty, canSave, note: saveNote, bad: noteBad, ...server.checks },
+      window.location.origin,
+    );
+  }, [dirty, canSave, saveNote, noteBad, server.checks]);
 
   return (
     <ReactFlowProvider>
@@ -198,18 +234,17 @@ export default function App() {
             {AGREEMENT ? `Plan builder · ${AGREEMENT}` : "Plan playground"}
           </span>
           {!AGREEMENT && (
-            <select
+            <Select
               className="bar-select"
               value={state.sample}
               onChange={(e) => loadSample(e.target.value)}
-              title="Sample plans"
             >
               {SAMPLE_SOURCES.map((s) => (
                 <option key={s.key} value={s.key}>
                   {s.label}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           <button
             className={`bar-status ${state.codeIssues.length ? "bad" : nErr ? "bad" : nWarn ? "warn" : "ok"}`}
@@ -227,10 +262,15 @@ export default function App() {
                   ? `${nWarn} warning${nWarn === 1 ? "" : "s"}`
                   : "Valid"}
           </button>
-          {saveNote && (
+          {saveNote && !EMBEDDED && (
             <span className={`bar-note${server.error ? " bad" : dirty ? "" : " ok"}`} role="status">
               {saveNote}
             </span>
+          )}
+          {AGREEMENT && server.editable && !EMBEDDED && (
+            <button className="btn btn--sm" onClick={save} disabled={!canSave}>
+              Save
+            </button>
           )}
           <div className="bar-spacer" />
           <button className="bar-link" onClick={() => fileInput.current?.click()}>
@@ -250,31 +290,10 @@ export default function App() {
               Reset
             </button>
           )}
-          {AGREEMENT && server.editable && (
-            <button
-              className="bar-link"
-              onClick={() =>
-                dirty &&
-                window.confirm("Discard the unsaved changes and go back to the saved plan?") &&
-                (() => {
-                  const r = jsonToPlan(server.savedCode);
-                  if (r.ok) dispatch({ type: "loadPlan", plan: r.plan });
-                })()
-              }
-              disabled={!dirty}
-            >
-              Revert
-            </button>
-          )}
-          {AGREEMENT && server.editable && (
-            <button className="btn btn--primary btn--sm" onClick={save} disabled={!canSave} title="Save a new version">
-              Save
-            </button>
-          )}
           <button
             className={`bar-toggle${codeOpen ? " on" : ""}`}
             aria-pressed={codeOpen}
-            title={codeOpen ? "Hide the plan as text" : "Show the plan as text"}
+            title={codeOpen ? "Hide the plan file" : "Show the plan file"}
             onClick={() => dispatch({ type: "toggleCode" })}
           >
             <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">

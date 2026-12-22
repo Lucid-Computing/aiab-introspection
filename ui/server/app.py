@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
@@ -23,8 +23,10 @@ from markupsafe import Markup, escape
 from server import (
     deploystatus,
     editing,
+    feedback,
     githubexport,
     plan_chat,
+    planthub,
     plantlogs,
     proxylogs,
     publish,
@@ -48,6 +50,7 @@ oidc: OidcLogin | None = (
         settings.oidc_client_id,  # type: ignore[arg-type]
         settings.oidc_client_secret,  # type: ignore[arg-type]
         admins_file=settings.admins_file,
+        allowed=settings.signin_emails,
         group=settings.oidc_group,
         groups_claim=settings.oidc_groups_claim,
         scopes=settings.oidc_scopes,
@@ -67,6 +70,17 @@ async def lifespan(_: FastAPI):
         print(f"warning: could not archive old agreements: {exc}")
     if oidc is None:
         print("warning: OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET unset; password login only")
+    elif settings.signin_emails is None:
+        print("login: anyone the provider signs in gets in (no UI_LAB_EMAILS, UI_AUDITOR_EMAILS)")
+    else:
+        listed = settings.signin_emails
+        parties = [party for email, party in listed.items() if email != "*"]
+        others = "any other verified email as the auditor" if "*" in listed else "no other"
+        print(
+            f"login: the provider signs in {parties.count('lab')} lab and"
+            f" {parties.count('auditor')} auditor email(s), {others}"
+            " (UI_LAB_EMAILS, UI_AUDITOR_EMAILS)"
+        )
     try:
         moved = proxylogs.adopt_legacy_layout(settings)  # test segments now live in dev/
         if moved:
@@ -91,6 +105,21 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="AIAB agreement UI", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 )
+
+
+@app.exception_handler(405)
+async def button_address_opened_as_a_page(request: Request, exc: Exception) -> Response:
+    """A button's address opened as a page (an old link, or a login that returned to it):
+    go to the page the button lives on instead of answering Method Not Allowed."""
+    if request.method != "GET":
+        return JSONResponse({"detail": "Method Not Allowed"}, status_code=405)
+    found = re.match(r"^/a/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/(sign)?", request.url.path)
+    if found:
+        return RedirectResponse(f"/a/{found.group(1)}/{'sign' if found.group(2) else 'plan'}", 303)
+    first = request.url.path.split("/")[1] if "/" in request.url.path[1:] else ""
+    return RedirectResponse(f"/{first}" if first in ("runs", "logs") else "/agreements", 303)
+
+
 app.mount("/assets", StaticFiles(directory=UI_ROOT / "assets"), name="assets")
 templates = Jinja2Templates(directory=UI_ROOT / "server" / "templates")
 COOKIE = "aiab_ui"
@@ -204,10 +233,7 @@ CHANGE_KINDS = {  # filter name -> history "kind" values it covers
     "runs": ("run", "created"),
 }
 FROZEN = "A valid signature exists for this version. Use Edit on the Agreements screen first."
-EDIT_WARNING = (
-    "Editing makes a new version of the plan. Both parties must sign it again, "
-    "and any existing signature is removed now. Continue?"
-)
+EDIT_WARNING = "Editing removes both signatures. Continue?"
 
 
 # --------------------------------------------------------------------------- helpers
@@ -218,7 +244,15 @@ def user_of(request: Request) -> dict[str, str] | None:
 
 
 def to_login(request: Request) -> RedirectResponse:
-    return RedirectResponse(f"/login?next={quote(request.url.path)}", status_code=303)
+    """Send a logged-out request to the login page, and afterwards back to a page that can
+    be opened. A button's address only takes a form post, so for anything but a GET the way
+    back is the page the button was on (the Referer, same site only), else Agreements."""
+    target = request.url.path
+    if request.method != "GET":
+        referer = urlsplit(request.headers.get("referer", ""))
+        same_site = referer.netloc == request.url.netloc and referer.path.startswith("/")
+        target = (referer.path if same_site else "") or "/agreements"
+    return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
 
 
 def back(path: str, *, msg: str | None = None, err: str | None = None) -> RedirectResponse:
@@ -241,6 +275,11 @@ def render(request: Request, template: str, **context: Any) -> Response:
     context.setdefault(
         "server_certifies", bool(who) and pv.server_certifies(settings, who["party"])
     )
+    # Prototype: the server holds a working lab key, so the lab card on the Sign screen
+    # offers Sign to those who are not lab members.
+    context.setdefault("lab_sign", pv.server_signs(settings, "lab"))
+    # A short word shown beside the name, so nobody mistakes dev for the demo (AIAB_ENV_TAG).
+    context.setdefault("env_tag", os.environ.get("AIAB_ENV_TAG", "").strip()[:12])
     context.update(
         user=user_of(request),
         settings=settings,
@@ -324,6 +363,13 @@ async def login_form(request: Request) -> Response:
     return render(request, "login.html", next=safe_next(request.query_params.get("next")))
 
 
+@app.get("/login/local")
+async def login_local_form(request: Request) -> Response:
+    """The password form for local accounts, apart from the provider's sign-in."""
+    next_path = safe_next(request.query_params.get("next"))
+    return render(request, "login.html", next=next_path, local=True)
+
+
 @app.get("/login/start")
 async def login_start(request: Request) -> Response:
     """Send the browser to the provider. What must come back unchanged (state), what the ID
@@ -395,7 +441,9 @@ async def login(
     target = safe_next(next)
     account = authenticate(settings.accounts_file, username.strip(), password)
     if account is None:
-        return render(request, "login.html", next=target, err="Unknown account or wrong password.")
+        return render(
+            request, "login.html", next=target, local=True, err="Unknown account or wrong password."
+        )
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(COOKIE, signer.issue(account), httponly=True, samesite="lax")
     return response
@@ -434,6 +482,147 @@ async def how(request: Request) -> Response:
     return render(request, "how.html")
 
 
+# --------------------------------------------------------------------------- feedback
+
+
+@app.post("/feedback")
+async def send_feedback(
+    request: Request,
+    text: str = Form(""),
+    name: str = Form(""),
+    page: str = Form("/"),
+) -> Response:
+    """The Feedback form: one line in feedback.jsonl, then back to the page it came from."""
+    who = user_of(request)
+    if who is None:
+        return to_login(request)
+    target = feedback.clean_page(page)
+    if not text.strip():
+        return back(target)
+    entry = await asyncio.to_thread(feedback.record, settings, who, target, text, name)
+    feedback.notify(settings, entry, "form", public_origin(request))
+    return back(target, msg="Thanks, sent to the team")
+
+
+@app.get("/feedback")
+async def feedback_list(request: Request) -> Response:
+    """The lab's list of what people sent: form entries and post-it notes, newest first."""
+    who = user_of(request)
+    if who is None:
+        return to_login(request)
+    if who["party"] != "lab":
+        return Response("Only the lab can read feedback.", status_code=403, media_type="text/plain")
+    items = [{**e, "kind": "form"} for e in feedback.entries(settings)]
+    items += feedback.notes(settings)
+    items.sort(key=lambda e: str(e.get("time", "")), reverse=True)
+    return render(request, "feedback.html", items=items)
+
+
+def _note_view(note: dict[str, Any], who: dict[str, str]) -> dict[str, Any]:
+    """A note for the notes script; ``mine`` when the viewer wrote it (they may delete it)."""
+    keys = (
+        "id",
+        "time",
+        "user",
+        "party",
+        "name",
+        "text",
+        "anchor",
+        "side",
+        "gap",
+        "ax",
+        "ay",
+        "x",
+        "y",
+    )
+    return {k: note.get(k) for k in keys} | {
+        "edited": note.get("edited") or "",
+        "resolved": bool(note.get("resolved")),
+        "mine": note.get("user") == who["username"],
+    }
+
+
+@app.get("/notes")
+async def page_notes(request: Request) -> Response:
+    """The post-it notes left on one page, for the notes script."""
+    who = user_of(request)
+    if who is None:
+        return JSONResponse({"error": "login"}, status_code=401)
+    page = feedback.clean_page(request.query_params.get("page"))
+    found = await asyncio.to_thread(feedback.notes, settings, page)
+    return JSONResponse({"notes": [_note_view(n, who) for n in found]})
+
+
+@app.post("/notes")
+async def add_note(request: Request) -> Response:
+    who = user_of(request)
+    if who is None:
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not str(body.get("text") or "").strip():
+        return JSONResponse({"error": "empty"}, status_code=400)
+    note = await asyncio.to_thread(feedback.add_note, settings, who, body)
+    feedback.notify(settings, note, "note", public_origin(request))
+    return JSONResponse({"note": _note_view(note, who)})
+
+
+@app.post("/notes/{note_id}/resolve")
+async def resolve_note(request: Request, note_id: str) -> Response:
+    """The lab marks a note resolved, or opens it again."""
+    who = user_of(request)
+    if who is None:
+        return JSONResponse({"error": "login"}, status_code=401)
+    if who["party"] != "lab":
+        return JSONResponse({"error": "lab only"}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    resolved = bool(body.get("resolved", True)) if isinstance(body, dict) else True
+    note = await asyncio.to_thread(feedback.resolve_note, settings, who, note_id, resolved)
+    if note is None:
+        return JSONResponse({"error": "no such note"}, status_code=404)
+    return JSONResponse({"note": _note_view(note, who)})
+
+
+@app.post("/notes/{note_id}/edit")
+async def edit_note(request: Request, note_id: str) -> Response:
+    """The author changes their note's text. The earlier text stays in notes.jsonl."""
+    who = user_of(request)
+    if who is None:
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    text = body.get("text") if isinstance(body, dict) else None
+    outcome = await asyncio.to_thread(feedback.edit_note, settings, who, note_id, text)
+    if outcome == "forbidden":
+        return JSONResponse({"error": "only its author can edit a note"}, status_code=403)
+    if outcome == "missing":
+        return JSONResponse({"error": "no such note"}, status_code=404)
+    if outcome == "empty":
+        return JSONResponse({"error": "empty"}, status_code=400)
+    return JSONResponse({"note": _note_view(outcome, who)})
+
+
+@app.post("/notes/{note_id}/delete")
+async def delete_note(request: Request, note_id: str) -> Response:
+    """The author deletes their note. It stays in notes.jsonl but is shown nowhere."""
+    who = user_of(request)
+    if who is None:
+        return JSONResponse({"error": "login"}, status_code=401)
+    outcome = await asyncio.to_thread(feedback.delete_note, settings, who, note_id)
+    if outcome == "forbidden":
+        return JSONResponse({"error": "only its author can delete a note"}, status_code=403)
+    if outcome == "missing":
+        return JSONResponse({"error": "no such note"}, status_code=404)
+    return JSONResponse({"deleted": note_id})
+
+
 # The audit plan playground (ui/playground): a standalone prototype, served from its build
 # output when `pnpm build` has been run there. Static: it reads no agreement and calls no
 # endpoint; plans live in the browser.
@@ -458,6 +647,66 @@ async def playground(request: Request, path: str = "") -> Response:
     return FileResponse(target)
 
 
+def _run_source(request: Request, folder: Path | None, form: Any = None) -> tuple[LogSource, bool]:
+    """The log source a run reads: the one the agreement's Log Source names, when it is
+    one of this server's sources; otherwise the page's ``logs`` choice (plans written before
+    the filter named a source). The flag says whether the agreement decided."""
+    named = runs.plan_source(folder) if folder else None
+    by_id = {s.id: s for s in settings.log_sources}
+    if named in by_id:
+        return by_id[named], True
+    return _log_source(request, form), False
+
+
+def _senders(user: dict[str, str]) -> set[str]:
+    """The sender names an account owns: its username and what AIAB_LOG_OWNERS adds."""
+    name = user["username"].lower()
+    return {name, *(w.lower() for w in settings.log_owners.get(name, ()))}
+
+
+def _sees(user: dict[str, str], source: LogSource, session: Any) -> bool:
+    """Whether this user may see a session. The lab sees every session. An auditor sees
+    an agent log's sessions only when they were sent as them, a Slack thread only when they
+    wrote in it (the login's email, as WorkOS gives it, or a name AIAB_LOG_OWNERS maps),
+    and a GitHub thread only when a mapped login posted in it. The plant's export is
+    shared: its senders are agents, not people."""
+    if user["party"] == "lab" or source.kind == "plant":
+        return True
+    names = _senders(user)
+    if source.kind == "slack":
+        email = (user.get("email") or "").lower()
+        return any(
+            (email and r.email.lower() == email) or r.who.lower() in names for r in session.records
+        )
+    if source.kind == "github":
+        return any(r.who.lower() in names for r in session.records)
+    return session.who.lower() in names
+
+
+def visible_sessions(user: dict[str, str], source: LogSource, sessions: list) -> list:
+    return [s for s in sessions if _sees(user, source, s)]
+
+
+def _named_elsewhere(
+    source: LogSource, named: set[str], user: dict[str, str]
+) -> list[tuple[LogSource, Any]]:
+    """Sessions the agreement names that live in another log source than its own: an
+    agreement may name sessions of several sources, and a run sends them all. A source
+    that cannot be read here is skipped."""
+    found = []
+    if not named:
+        return found
+    for other in settings.log_sources:
+        if other.id == source.id or not other.configured:
+            continue
+        try:
+            sessions = proxylogs.sessions(proxylogs.load_index(settings, other))
+        except (OSError, ValueError):
+            continue
+        found.extend((other, s) for s in sessions if s.id in named and _sees(user, other, s))
+    return found
+
+
 def _log_source(request: Request, form: Any = None) -> LogSource:
     """The log source a page works on, from its ``logs`` query parameter (or form field):
     ``prod`` for Prod Agent Logs, ``dev`` for Dev Agent Logs, the default."""
@@ -465,9 +714,84 @@ def _log_source(request: Request, form: Any = None) -> LogSource:
     return settings.log_source(str(wanted) if wanted else None)
 
 
+@app.get("/logs/sessions.json")
+async def logs_sessions(request: Request) -> Response:
+    """The sessions of one log source, by metadata only, for the Log Source's picker: each
+    with what a run sends for it, in bytes, and the most a run can send (``limit``)."""
+    user = user_of(request)
+    if user is None:
+        return JSONResponse({"error": "sign in"}, status_code=401)
+    source = _log_source(request)
+    out = []
+    for s in visible_sessions(
+        user, source, proxylogs.sessions(proxylogs.load_index(settings, source))
+    ):
+        # A part of a plant's run on its hub has no count: its records are fetched by a run.
+        built = [] if proxylogs.on_hub(s.records) else proxylogs.box_records(s.records)
+        records = None if proxylogs.on_hub(s.records) else len(built)
+        if records is None or records:
+            out.append(
+                {
+                    "id": s.id,
+                    "title": s.title,
+                    "who": s.who,
+                    "started": s.started_short,
+                    "records": records,
+                    "bytes": proxylogs.sent_bytes(s.records, built),
+                }
+            )
+    return JSONResponse({"source": source.id, "sessions": out, "limit": _most_sent()})
+
+
+def _named_bytes(named: set[str]) -> int:
+    """What a run sends for the sessions an agreement names, in bytes, over every log
+    source that can be read here. A session found nowhere counts for nothing."""
+    size = 0
+    for source in settings.log_sources:
+        if not named or not source.configured:
+            continue
+        try:
+            sessions = proxylogs.sessions(proxylogs.load_index(settings, source))
+        except (OSError, ValueError):
+            continue
+        for s in sessions:
+            if s.id in named:
+                built = [] if proxylogs.on_hub(s.records) else proxylogs.box_records(s.records)
+                size += proxylogs.sent_bytes(s.records, built)
+                named = named - {s.id}
+    return size
+
+
+def _plan_sessions(plan: Any) -> set[str]:
+    """The sessions a plan from the builder names in its Log Source."""
+    try:
+        node = next(n for n in plan["nodes"] if n["type"] == "input_logs")
+        return {str(x) for x in node["config"]["filter"].get("sessions") or ()}
+    except (TypeError, KeyError, StopIteration, AttributeError):
+        return set()
+
+
+def _sort_sessions(sessions: list, by: str, order: str) -> list:
+    """The Logs table in the order its headers ask for, over the whole filtered list. Size
+    is what the Size column shows: a part's bytes on the plant's hub, else the record count;
+    a size not known goes last either way. Started is the first record's time. Ties keep
+    the default order (newest activity first), since the sort is stable."""
+    if by == "started":
+        return sorted(sessions, key=lambda s: s.records[0].time, reverse=order == "desc")
+
+    def size(s: Any) -> int | None:
+        return s.records[0].size if proxylogs.on_hub(s.records) else len(s.records)
+
+    known = [s for s in sessions if size(s) is not None]
+    return sorted(known, key=size, reverse=order == "desc") + [
+        s for s in sessions if size(s) is None
+    ]
+
+
 @app.get("/logs")
 async def logs_page(request: Request) -> Response:
-    if user_of(request) is None:
+    user = user_of(request)
+    if user is None:
         return to_login(request)
     source = _log_source(request)
     q = request.query_params.get("q", "").strip()
@@ -475,21 +799,33 @@ async def logs_page(request: Request) -> Response:
     wanted = request.query_params.get("session", "")
     wanted_req = request.query_params.get("req", "")
     records = proxylogs.load_index(settings, source)
-    all_sessions = proxylogs.sessions(records)
+    all_sessions = visible_sessions(user, source, proxylogs.sessions(records))
+    # An auditor's page says whose sessions it holds, and counts only those.
+    mine = sorted(_senders(user)) if user["party"] != "lab" and source.kind != "plant" else []
     whos = sorted({s.who for s in all_sessions})
+    show_empty = request.query_params.get("empty") == "1"
     matched = [s for s in all_sessions if not who or s.who == who]
+    # A session with nothing the box could read (no text in any record) is hidden by default.
+    empty = sum(1 for s in matched if not proxylogs.sendable(s.records))
+    if not show_empty and empty:
+        matched = [s for s in matched if proxylogs.sendable(s.records)]
     if q:
         needle = q.lower()
         matched = [s for s in matched if needle in s.title.lower()]
+    # A sort chosen by the table's headers; none, or an unknown one, keeps the default order.
+    sort = request.query_params.get("sort", "")
+    sort = sort if sort in ("size", "started") else ""
+    order = "asc" if sort and request.query_params.get("order") == "asc" else "desc"
+    if sort:
+        matched = _sort_sessions(matched, sort, order)
     pages = max(1, -(-len(matched) // LOGS_PAGE_SIZE))
     try:
         page = min(max(1, int(request.query_params.get("page", "1"))), pages)
     except ValueError:
         page = 1
     shown = matched[(page - 1) * LOGS_PAGE_SIZE : page * LOGS_PAGE_SIZE]
-    current = next((s for s in all_sessions if s.id == wanted), None) or (
-        shown[0] if shown else None
-    )
+    # One session's page only when it was asked for; an unknown id falls back to the list.
+    current = next((s for s in all_sessions if s.id == wanted), None) if wanted else None
     req = None
     if current:
         picked = (
@@ -513,15 +849,29 @@ async def logs_page(request: Request) -> Response:
         q=q,
         who=who,
         whos=whos,
+        sort=sort,
+        order=order,
         page=page,
         pages=pages,
         recent=LOGS_RECENT,
         matched=len(matched),
-        total_requests=len(records),
+        empty=empty,
+        show_empty=show_empty,
+        mine=mine,
+        total_requests=sum(len(s.records) for s in all_sessions) if mine else len(records),
         fetch=proxylogs.status(source),
         plant=(
             plantlogs.timeline(source.path(settings), current.records)
-            if current and source.kind == "plant"
+            if current and source.kind == "plant" and not source.hub
+            else None
+        ),
+        # Plant Logs on the hub: how many runs the list on disk holds, and those unread.
+        hub=(
+            {
+                "runs": len({r.run for r in records}),
+                "unread": planthub.unread(source.path(settings)),
+            }
+            if source.hub
             else None
         ),
     )
@@ -572,7 +922,8 @@ async def logs_sync(request: Request) -> Response:
         return back(here, err=str(exc))
     return back(
         here,
-        msg=f"{source.label}: fetched {result['new']} new segment(s); {result['segments']} on "
+        msg=result.get("said")
+        or f"{source.label}: fetched {result['new']} new segment(s); {result['segments']} on "
         f"disk, {result['live_entries']} live request(s) not sealed yet.",
     )
 
@@ -740,7 +1091,13 @@ async def copy_pull(request: Request) -> Response:
 async def new_agreement_form(request: Request) -> Response:
     if user_of(request) is None:
         return to_login(request)
-    return render(request, "new_agreement.html", form={}, taken=pv.taken_names(settings))
+    return render(
+        request,
+        "new_agreement.html",
+        form={},
+        taken=pv.taken_names(settings),
+        agreements=[r["id"] for r in pv.list_agreements(settings)],
+    )
 
 
 @app.post("/agreements/new")
@@ -754,6 +1111,7 @@ async def new_agreement(request: Request) -> Response:
             "new_agreement.html",
             form=form,
             taken=pv.taken_names(settings),
+            agreements=[r["id"] for r in pv.list_agreements(settings)],
             err="AI creation is unavailable on this server. Create a draft manually instead.",
         )
     errors, created = pv.new_agreement(settings, form, user_of(request) or {})
@@ -763,11 +1121,12 @@ async def new_agreement(request: Request) -> Response:
             "new_agreement.html",
             form=form,
             taken=pv.taken_names(settings),
+            agreements=[r["id"] for r in pv.list_agreements(settings)],
             err="; ".join(errors),
         )
     saved(user_of(request))
     chat = "&chat=1" if form.get("chat") == "1" else ""
-    return back(f"/a/{created}/plan?edit=1{chat}", msg=f"New agreement {created}.")
+    return RedirectResponse(f"/a/{created}/plan?edit=1{chat}", status_code=303)
 
 
 def _pins_differ(pre: dict, box: dict) -> bool:
@@ -787,11 +1146,7 @@ async def _run_preflight(folder: Path | None) -> dict:
             pre = runs.preflight(settings, folder)
     if _pins_differ(pre, box):
         tag = (pre.get("release") or {}).get("tag", "?")
-        pre["missing"].append(
-            f"the release pins here ({tag}) are not the release the box runs. A release may"
-            " still be finishing, or this server has not caught up with it yet;"
-            " try again in a minute. Until they agree the box cannot be attested."
-        )
+        pre["missing"].append(f"the box is on another release than {tag}; try again in a minute")
         pre["ok"] = False
     return pre
 
@@ -801,9 +1156,98 @@ def _runnable(rows: list[dict]) -> list[dict]:
     return [r for r in rows if r["digest"] and not r["error"] and not r["issue"] and r["signed"]]
 
 
+RUNS_PAGE_SIZE = 20  # past runs per page on the Runs screen
+
+
+def _past_runs(qp: Any, chosen: str, logs: str) -> dict:
+    """The table of past runs on the Runs screen: filtered by ``rq`` (agreement and input,
+    run id, plan digest), ``rby`` (who started it) and ``rstate`` (outcome title), newest
+    first, one page of them (``rpage``)."""
+    every = runs.list_runs(settings)
+    q = qp.get("rq", "").strip()
+    by = qp.get("rby", "").strip()
+    state = qp.get("rstate", "").strip()
+    needle = q.lower()
+
+    def text(r: dict) -> str:
+        digest = (r.get("plan") or {}).get("digest") or ""
+        return f"{r.get('transcript', '')} {r.get('id', '')} {digest}".lower()
+
+    matched = [
+        r
+        for r in every
+        if (not needle or needle in text(r))
+        and (not by or r["by"]["user"] == by)
+        and (not state or r["outcome"]["title"] == state)
+    ]
+    pages = max(1, -(-len(matched) // RUNS_PAGE_SIZE))
+    try:
+        page = min(max(1, int(qp.get("rpage", "1"))), pages)
+    except ValueError:
+        page = 1
+    keep = {"agreement": chosen, "logs": logs, "rq": q, "rby": by, "rstate": state}
+    return {
+        "any": bool(every),
+        "shown": matched[(page - 1) * RUNS_PAGE_SIZE : page * RUNS_PAGE_SIZE],
+        "matched": len(matched),
+        "page": page,
+        "pages": pages,
+        "q": q,
+        "by": by,
+        "state": state,
+        "bys": sorted({r["by"]["user"] for r in every}),
+        "states": sorted({r["outcome"]["title"] for r in every}),
+        "filters": "".join(f"&{k}={quote(v)}" for k, v in keep.items() if v),
+    }
+
+
+NONE_NAMED = "The agreement's Log Source names no session: tick the ones a run sends."
+
+
+def _most_sent() -> int | None:
+    """The most a run may send, in bytes; None when no limit is set."""
+    return int(settings.max_send_mb * (1 << 20)) or None
+
+
+def _signers(target: Settings) -> list[dict]:
+    """Who signed the version a run sends, per party, as the agreement's change log tells
+    it: a name only when the party's newest signature entry is for this version (and, for
+    an uploaded signature, names its key). The log is outside the digest, so a name here is
+    a record, not proof; the signature check is what makes the agreement runnable."""
+    try:
+        view = pv.load_plan_view(target)
+    except Exception:  # noqa: BLE001 - a plan that does not load names no signer
+        return []
+    out = []
+    for party in PARTIES:
+        sig = view.signatures[party]
+        entry = next((h for h in view.history if h.get("where") == f"signature: {party}"), {})
+        detail = str(entry.get("detail", ""))
+        name, authorized = None, None
+        if sig["status"] == "ok" and detail.startswith(f"signed version {view.digest[7:19]}"):
+            if sig.get("auto"):
+                found = re.search(r"Sign pressed by (.+?); authorized by (.+)$", detail)
+                if found:
+                    name = found[1]
+                    authorized = None if found[2] == "nobody named" else found[2]
+            elif (sig.get("signing_key") or "")[:12] in detail:
+                name = entry.get("user")
+        out.append(
+            {
+                "party": party,
+                "ok": sig["status"] == "ok",
+                "auto": bool(sig.get("auto")),
+                "name": name,
+                "authorized": authorized,
+            }
+        )
+    return out
+
+
 @app.get("/runs")
 async def runs_index(request: Request) -> Response:
-    if user_of(request) is None:
+    user = user_of(request)
+    if user is None:
         return to_login(request)
     qp = request.query_params
     choices = _runnable(pv.list_agreements(settings))
@@ -814,34 +1258,59 @@ async def runs_index(request: Request) -> Response:
     if folder is None and chosen:
         pre["missing"].insert(0, f"no agreement called {chosen}")
         pre["ok"] = False
-    win = {"from": qp.get("from", ""), "to": qp.get("to", ""), "who": qp.get("who", "")}
-    lo, hi = _local_ts(win["from"]), _local_ts(win["to"])
-    source = _log_source(request)
-    all_sessions = proxylogs.sessions(proxylogs.load_index(settings, source))
-    whos = sorted({s.who for s in all_sessions})
-    sessions = []
+    source, source_fixed = _run_source(request, folder)
+    all_sessions = visible_sessions(
+        user, source, proxylogs.sessions(proxylogs.load_index(settings, source))
+    )
+    # The agreement's Log Source decides what is sent: sessions it takes, sessions outside
+    # its scope (the box would refuse them), and sessions with nothing to send.
+    fits, outside, empty = [], [], []
+    named = runs.plan_sessions(folder) if folder else set()
     for s in all_sessions:
-        times = [r.time for r in s.records]
-        if (
-            (win["who"] and s.who != win["who"])
-            or (lo and max(times) < lo)
-            or (hi and min(times) > hi)
-        ):
-            continue
+        on_hub = proxylogs.on_hub(s.records)
+        # A part of a plant's run is on its hub: its agents are known only to the run that
+        # fetches it, and it lasted from the run's start to its stop.
+        times = [t for r in s.records for t in ((r.time, r.end) if on_hub else (r.time,))]
         recs = proxylogs.box_records(s.records)
-        sessions.append(
-            {
-                "session": s,
-                "notes": runs.scope_notes(folder, s.who, min(times), max(times)) if folder else [],
-                "records": len(recs),
-                "kb": round(len(json.dumps(recs).encode("utf-8")) / 1024, 1),
-            }
-        )
+        who = None if on_hub else s.who
+        notes = runs.scope_notes(folder, who, min(times), max(times)) if folder else []
+        if s.id not in named:
+            notes = [*notes, "not one of the sessions the agreement names"]
+        item = {
+            "session": s,
+            "notes": notes,
+            "records": len(recs),
+            "kb": proxylogs.sent_kb(s.records, recs),
+        }
+        (outside if item["notes"] else fits if recs or on_hub else empty).append(item)
+    labels = [source.label]
+    for other, s in _named_elsewhere(source, named, user):
+        recs = proxylogs.box_records(s.records)
+        item = {
+            "session": s,
+            "notes": [],
+            "records": len(recs),
+            "kb": proxylogs.sent_kb(s.records, recs),
+        }
+        sends = bool(recs) or proxylogs.on_hub(s.records)
+        (fits if sends else empty).append(item)
+        if sends and other.label not in labels:
+            labels.append(other.label)
     totals = {
-        "records": sum(i["records"] for i in sessions),
-        "kb": round(sum(i["kb"] for i in sessions), 1),
-        "refused": sum(1 for i in sessions if i["notes"]),
+        "records": sum(i["records"] for i in fits),
+        "kb": round(sum(i["kb"] for i in fits), 1),
+        # Sessions whose records a run fetches from a plant's hub: counted only then.
+        "on_hub": sum(1 for i in fits if proxylogs.on_hub(i["session"].records)),
     }
+    for i in fits:
+        i["on_hub"] = proxylogs.on_hub(i["session"].records)
+    # The agreement's own sessions that this run does not send, each with why. Sessions it
+    # does not name are not listed: they were never part of it.
+    left_out = [i for i in outside if i["session"].id in named] + [
+        {**i, "notes": ["no records to send"]} for i in empty if i["session"].id in named
+    ]
+    seen = {i["session"].id for i in fits + outside + empty}
+    most = _most_sent()
     return render(
         request,
         "runs.html",
@@ -850,25 +1319,25 @@ async def runs_index(request: Request) -> Response:
         chosen=chosen,
         log_source=source,
         log_sources=settings.log_sources,
-        sessions=sessions,
+        source_labels=labels,
+        source_fixed=source_fixed,
+        fits=fits,
+        outside=outside,
+        empty=empty,
         all_count=len(all_sessions),
-        whos=whos,
-        win=win,
         totals=totals,
-        source=qp.get("source", ""),
-        picked=set(qp.getlist("session")),
+        left_out=left_out,
+        not_found=len(named - seen),
+        signers=_signers(target) if target else [],
+        agreement=next((c for c in choices if c["id"] == chosen), None),
+        limit_mb=settings.max_send_mb or None,
+        too_large=proxylogs.too_large(most) if most and totals["kb"] * 1024 > most else None,
+        none_named=folder is not None and not named,
         scope=runs.plan_scope(folder) if folder else None,
-        runs=runs.list_runs(settings),
+        past=_past_runs(qp, chosen, source.id),
+        show_bar=any(c["id"] == chosen for c in choices),
         plan_digest=pre["plan_digest"],
     )
-
-
-def _local_ts(value: str) -> float | None:
-    """A datetime-local field value ("2026-10-15T09:00") as a UTC timestamp, or None."""
-    try:
-        return datetime.fromisoformat(value).replace(tzinfo=UTC).timestamp() if value else None
-    except ValueError:
-        return None
 
 
 @app.post("/runs/start")
@@ -885,32 +1354,64 @@ async def runs_start(request: Request) -> Response:
     pre = await _run_preflight(target.plan_dir)
     if not pre["ok"]:
         return back(here, err="Cannot start: " + "; ".join(pre["missing"]))
-    source = _log_source(request, form)  # session ids are only unique within one source
+    source, _ = _run_source(
+        request, target.plan_dir, form
+    )  # session ids are unique within one source
     here += f"&logs={source.id}"
     try:
         chosen_sessions = set(form.getlist("session"))
         picked = [
             s
-            for s in proxylogs.sessions(proxylogs.load_index(settings, source))
+            for s in visible_sessions(
+                user, source, proxylogs.sessions(proxylogs.load_index(settings, source))
+            )
             if s.id in chosen_sessions
         ]
+        named = runs.plan_sessions(target.plan_dir) & chosen_sessions
+        elsewhere = _named_elsewhere(source, named, user)
+        picks = [(source, s) for s in picked] + elsewhere
+        picked += [s for _, s in elsewhere]
+        if not runs.plan_sessions(target.plan_dir):
+            return back(here, err=NONE_NAMED)
         if not picked:
             return back(here, err="Pick at least one recorded session.")
-        records = proxylogs.box_records([r for s in picked for r in s.records])
-        if not records:
-            return back(here, err="The chosen sessions hold no text to audit.")
-        label = (
-            f"{chosen} · {len(picked)} recorded session(s) from {source.label}, "
-            f"{len(records)} records"
-        )
-        run_id = runs.start_run(settings, user, chosen, target.plan_dir, records, label=label)
-    except (ValueError, OSError) as exc:
+        # What is on a hub is refused by its size there, before any of it is fetched; the
+        # rest is measured as it is written, and the writing stops at the limit.
+        most = _most_sent()
+        on_hub = sum(r.size or 0 for s in picked if proxylogs.on_hub(s.records) for r in s.records)
+        if most and on_hub > most:
+            return back(here, err=proxylogs.too_large(most))
+        # A log server's sessions arrive sealed to the box, the parts of a plant's runs are
+        # fetched from its hub, and the rest are built here: all written to one file, a
+        # record at a time, which becomes the run's. Off the event loop: a long run on the
+        # hub takes a while, and the other pages go on meanwhile.
+        settings.runs_dir.mkdir(parents=True, exist_ok=True)
+        incoming = settings.runs_dir / f".incoming-{secrets.token_hex(6)}.jsonl"
+        try:
+            count = await asyncio.to_thread(proxylogs.write_run_records, picks, incoming, most)
+            if not count:
+                return back(here, err="The chosen sessions hold no text to audit.")
+            label = (
+                f"{chosen} · {len(picked)} recorded session(s) from "
+                f"{', '.join(dict.fromkeys([source.label, *(o.label for o, _ in elsewhere)]))}, "
+                f"{count} records"
+            )
+            sent = runs.sent_sessions(
+                target.plan_dir,
+                source.id,
+                [{"id": s.id, "title": s.title} for s in picked],
+                incoming,
+            )
+            run_id = runs.start_run(
+                settings, user, chosen, target.plan_dir, incoming, label=label, sent=sent
+            )
+        finally:
+            incoming.unlink(missing_ok=True)  # the run took it, or nothing is to be kept
+    except (ValueError, OSError, proxylogs.ProxyError) as exc:
         return back(here, err=str(exc))
-    sent = (runs.load_run(settings, run_id) or {}).get("plan") or {}
-    version = f", version {sent['digest'][7:19]}" if sent.get("digest") else ""
-    pv.record_change(
-        target, user, "run", "run", f"run {run_id} started ({len(records)} records{version})"
-    )
+    plan = (runs.load_run(settings, run_id) or {}).get("plan") or {}
+    version = f", version {plan['digest'][7:19]}" if plan.get("digest") else ""
+    pv.record_change(target, user, "run", "run", f"run {run_id} started ({count} records{version})")
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
@@ -921,7 +1422,13 @@ async def run_page(request: Request, run_id: str) -> Response:
     state = runs.load_run(settings, run_id)
     if state is None:
         return back("/runs", err="No such run.")
-    return render(request, "run.html", run=state)
+    return render(
+        request,
+        "run.html",
+        run=state,
+        result=runs.result_view(settings, state),
+        counts=runs.run_counts(settings, state),
+    )
 
 
 @app.get("/runs/{run_id}/plan")
@@ -943,7 +1450,6 @@ async def run_plan(request: Request, run_id: str) -> Response:
         edit=False,
         base=f"/a/{state['agreement']}",
         aid=state["agreement"],
-        changes={},
         snapshot=state,
     )
 
@@ -962,6 +1468,33 @@ async def legacy_plan() -> Response:
 # --------------------------------------------------------------------------- one agreement
 
 
+@app.get("/a/{aid}/history")
+async def history_page(request: Request, aid: str) -> Response:
+    """Who changed what in one agreement: filter by party or kind, twenty at a time."""
+    target, redirect = agreement(request, aid)
+    if redirect:
+        return redirect
+    view, error = load_view(target)
+    if view is None:
+        return back(f"/a/{aid}/plan", err=error or "The plan does not load.")
+    q = request.query_params
+    who, kind, show_all = q.get("who", ""), q.get("kind", ""), q.get("changes") == "all"
+    history = list(view.history)
+    if who in PARTIES:
+        history = [e for e in history if e.get("party") == who]
+    if kind in CHANGE_KINDS:
+        history = [e for e in history if e.get("kind") in CHANGE_KINDS[kind]]
+    changes = {
+        "entries": history if show_all else history[:20],
+        "total": len(history),
+        "who": who,
+        "kind": kind,
+        "all": show_all,
+        "kinds": list(CHANGE_KINDS),
+    }
+    return render(request, "history.html", view=view, base=f"/a/{aid}", aid=aid, changes=changes)
+
+
 @app.get("/a/{aid}/plan")
 async def plan(request: Request, aid: str) -> Response:
     target, redirect = agreement(request, aid)
@@ -970,22 +1503,6 @@ async def plan(request: Request, aid: str) -> Response:
     view, error = load_view(target)
     q = request.query_params
     edit, editor = _edit_mode(request, aid, q.get("edit") == "1")
-    # The change log can get long: filter by party or kind, show ten at a time.
-    who, kind, show_all = q.get("who", ""), q.get("kind", ""), q.get("changes") == "all"
-    history = view.history if view else []
-    if who in PARTIES:
-        history = [e for e in history if e.get("party") == who]
-    if kind in CHANGE_KINDS:
-        history = [e for e in history if e.get("kind") in CHANGE_KINDS[kind]]
-    changes = {
-        "entries": history if show_all else history[:10],
-        "total": len(history),
-        "who": who,
-        "kind": kind,
-        "all": show_all,
-        "open": bool(who or kind or show_all),
-        "kinds": list(CHANGE_KINDS),
-    }
     return render(
         request,
         "plan.html",
@@ -995,7 +1512,6 @@ async def plan(request: Request, aid: str) -> Response:
         edit=edit,
         base=f"/a/{aid}",
         aid=aid,
-        changes=changes,
         chat_enabled=bool(settings.anthropic_api_key),
         chat_initial=(
             "Create a plan for this question: " + view.description
@@ -1028,6 +1544,14 @@ async def plan_document(request: Request, aid: str) -> Response:
             and holder["user"] == actor.get("username"),
             "issues": list(view.issues),
             "issue": view.issue,
+            # Why this site does not sign it yet, and what to check first: the plan page
+            # shows both while the builder edits it (plan.js).
+            "hold": view.hold,
+            "caution": view.caution,
+            # The log sources this server offers, for the Input filter's choice.
+            "sources": [{"id": s.id, "label": s.label} for s in settings.log_sources],
+            # The models the box runs, the pinned one first: the builder offers no other.
+            "models": pv.model_ids(pv.load_trust(settings)),
         }
     )
 
@@ -1049,9 +1573,7 @@ async def plan_save(request: Request, aid: str) -> Response:
         return JSONResponse({"error": "Expected a JSON request."}, status_code=415)
     body = bytearray()
     async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > 1_000_000:
-            return JSONResponse({"error": "The plan is too large."}, status_code=413)
+        body.extend(chunk)  # no size cap: a plan may name every session of a log
     try:
         payload = json.loads(body)
     except ValueError:
@@ -1073,6 +1595,10 @@ async def plan_save(request: Request, aid: str) -> Response:
             )
         if stale := _stale(view, str(payload.get("expect") or "")):
             return JSONResponse({"error": stale}, status_code=409)
+        most = _most_sent()
+        named = _plan_sessions(payload["plan"])
+        if most and await asyncio.to_thread(_named_bytes, named) > most:
+            return JSONResponse({"error": proxylogs.too_large(most)}, status_code=422)
         digest, issues = pv.save_plan(target, payload["plan"], actor)
         if digest is None:
             return JSONResponse(
@@ -1080,7 +1606,15 @@ async def plan_save(request: Request, aid: str) -> Response:
                 status_code=422,
             )
         saved(actor)
-        return JSONResponse({"digest": digest, "message": "Saved. This is a new version."})
+        # The saved file is this plan in canonical JSON, so these describe the new version.
+        return JSONResponse(
+            {
+                "digest": digest,
+                "message": "Saved. This is a new version.",
+                "hold": pv.sign_hold(payload["plan"]),
+                "caution": pv.sign_caution(payload["plan"]),
+            }
+        )
 
 
 @app.post("/archive/{name}/delete")
@@ -1159,9 +1693,6 @@ async def start_editing(request: Request, aid: str) -> Response:
     if other:
         return back(f"/a/{aid}/plan", err=editing.describe(other) + ". Try again later.")
     removed = pv.delete_signatures(target, user_of(request))
-    # The version is unchanged, so the server's lab signature comes straight back.
-    if pv.ensure_lab_signature(target, user_of(request)):
-        removed -= 1
     saved(user_of(request))
     note = f" {removed} signature file(s) removed." if removed > 0 else ""
     form = await request.form()
@@ -1275,7 +1806,6 @@ async def sign(request: Request, aid: str) -> Response:
         aid=aid,
         keys=keys,
         copy=copy,
-        auto_sign=bool(settings.lab_signing_key),
         issuer_parties=[p for p in PARTIES if pv.server_certifies(settings, p)],
         server_problems={
             p: pv.server_problem(settings, p) or pv.issuer_problem(settings, p) for p in PARTIES
@@ -1312,11 +1842,32 @@ async def sign_upload(
     return back(_sign_next(aid, next), msg=f"{party} signature verified and stored.")
 
 
+@app.post("/a/{aid}/sign/lab")
+async def sign_as_lab(request: Request, aid: str, digest: Annotated[str, Form()] = "") -> Response:
+    """Sign on the lab card (prototype): someone who is not a lab member signs the version
+    they were shown as the lab with the server's lab key (AIAB_LAB_KEY), certified by the
+    lab root the server holds (AIAB_LAB_ROOT_KEY) or by AIAB_LAB_CERTIFICATE."""
+    target, redirect = agreement(request, aid, write=True)
+    if redirect:
+        return redirect
+    user = user_of(request)
+    here = f"/a/{aid}/sign"
+    if user is None:
+        return back(here, err="Log in first.")
+    status, detail = pv.lab_sign(target, user, digest)
+    if status != "ok":
+        return back(here, err=f"Not signed as the lab: {detail}.")
+    editing.clear(aid)  # a signature locks the plan, so no edit session is open any more
+    saved(user)
+    return back(here, msg="Signed as the lab with the server's lab key.")
+
+
 @app.post("/sign/certificate")
 async def sign_certificate(request: Request) -> Response:
     """Certify the public key a logged-in member's browser just made, with the party root
-    this server holds (prototype: AIAB_AUDITOR_ROOT_KEY). JSON in and out; a form post from
-    another site cannot reach it (SameSite cookies, and a cross-site JSON post needs CORS)."""
+    this server holds (prototype: AIAB_LAB_ROOT_KEY, AIAB_AUDITOR_ROOT_KEY). JSON in and
+    out; a form post from another site cannot reach it (SameSite cookies, and a cross-site
+    JSON post needs CORS)."""
     user = user_of(request)
     if user is None:
         return JSONResponse({"error": "Log in first."}, status_code=401)
@@ -1367,8 +1918,12 @@ async def set_key(
     here = f"/a/{aid}/sign"
     if user is None or party != user["party"]:
         return back(here, err="You can only replace your own party's root key.")
-    if pv.server_signs(settings, party) or pv.server_certifies(settings, party):
-        held = pv.SERVER_KEY_ENV.get(party) or (pv.ROOT_KEY_ENV[party],)
+    # The lab may replace its root even while this server holds it (the red button in the
+    # collapsed section of the lab card); the server then stops signing and certifying for
+    # the lab until its variables match the new root. The auditor may not.
+    held_here = pv.server_signs(settings, party) or pv.server_certifies(settings, party)
+    if held_here and party != "lab":
+        held = (pv.ROOT_KEY_ENV[party],)
         return back(
             here,
             err=f"This server signs for the {party} under the current root; a new root would "
@@ -1387,10 +1942,16 @@ async def set_key(
     pv.record_change(target, user, "key", f"root key: {party}", f"submitted {public_key}")
     where = pushed.pr_url or pushed.compare_url or f"branch {pushed.branch}"
     _remember_key(party, public_key, user, pushed.pr_url)  # every page blocks until the box has it
+    stops = (
+        f" After that this server no longer signs or certifies for the {party} until"
+        " its keys match the new root."
+        if held_here
+        else ""
+    )
     return back(
         here,
         msg=f"The {party} root key is submitted ({where}). The check merges it within a minute"
-        " and the box is released with it; every page waits until the box trusts it.",
+        " and the box is released with it; every page waits until the box trusts it." + stops,
     )
 
 

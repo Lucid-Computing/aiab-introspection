@@ -6,7 +6,8 @@ The runtime runs jointly signed plan bundles, one sent with each run (see
 [Send the plan with the run](#send-the-plan-with-the-run)); the image holds no plan.
 `plan/` in this repository is the example folder the commands below use; the UI keeps its
 agreements under `agreements/`. The plan is a graph (`plan.json`, format `aiab-plan-ir/v0`):
-the logs of a run, Python steps, model steps, a classifier and the final report, run in
+the logs of a run, filters and AND/OR joins of those logs, Python steps, model steps, a
+classifier and the final report, run in
 dependency order by `static/aiab/baked/graph.py` inside the sandboxed worker, with every
 model call made by the parent broker. The plan is written in the agreement UI's builder,
 which applies the same checks (`plan_ir.py`). The native logger is a separate workstream. The broader mandatory requirements are tracked in
@@ -18,6 +19,17 @@ The code is the schema: `static/aiab/baked/plan_ir.py` defines the plan, and `re
 
 - Plan format: **`aiab-plan-ir/v0`** (`static/aiab/baked/plan_ir.py`). The earlier
   `aiab-baked-plan/v1` bundles (plan.py and prompts) no longer load; the UI archives them.
+- Record steps: a Filter (`filter_logs`) keeps the records that match its rules (text,
+  record kind, agent, session, time, length; all or any; `exclude` drops them instead), or
+  asks the model one yes/no question per record or per session, as a classifier with the
+  labels yes and no. AND / OR (`combine_logs`) keeps the records in both inputs or in either,
+  by record id, once each, in the order of the run's records. Each hands on only records it
+  was given. They were added to `v0` without a new name: every plan that loaded before still
+  loads and means the same, and an older box refuses a plan that uses them. A "matches
+  regex" rule accepts a small subset (`static/aiab/baked/pattern.py`, the same check in the
+  builder) that refuses back-references, look-around and nested repeats; matching runs on
+  Python's backtracking engine, so a slow pattern over long records is stopped only by the
+  worker's CPU limit (`execution_timeout`), as plan code is.
 - Report: **`aiab-report/v3`**, adding `aiab_id`, `image_digest`, `egress_max_bits`.
   Existing v1/v2 verifiers and archived evidence remain unchanged.
 - `plan_digest`: SHA-256 over `AIAB/folder/v1\0`, then each sorted UTF-8 path and raw
@@ -36,16 +48,24 @@ The code is the schema: `static/aiab/baked/plan_ir.py` defines the plan, and `re
   it ran, which is what a verifier checks against the plan it signed. The plan never
   contains an image digest, avoiding a circular commitment.
 - Every run starts a fresh Linux x86_64 subprocess with no credentials in its
-  environment, no inherited service sockets, no report key, no other run's data,
-  resource limits, and a seccomp syscall allowlist installed before plan code runs.
+  environment, no inherited service sockets, no report key, no other run's data, a
+  memory ceiling of three quarters of the container's memory, an hour of CPU time for plan
+  code (waiting for the model does not count), and a seccomp syscall allowlist installed
+  before plan code runs.
   File opens, sockets, process creation, exec and cross-process memory access are
   blocked. The source is normal compiled Python, not the older expression interpreter.
   Python steps may import only re, math, collections, itertools, statistics and json; reflective builtins, private attributes and classes are refused by a static check. These checks are an additional restriction, not the isolation boundary.
 - The parent broker builds every prompt itself from the signed plan (its framing first),
-  serves each model node once, enforces the call budget and text size, preflights every
-  prompt of a node with the tokenizer before that node's first inference, validates every
-  answer against the schema it dictated, validates the result, and signs the report. Worker
-  stdout is bounded protocol input; worker stderr is discarded. A failed sandbox
+  serves each model node once, preflights every prompt of a node against the model's
+  context before that node's first inference, validates every answer against the schema it
+  dictated, validates the result, and signs the report. Worker stderr is discarded.
+- A run has no limit on records, bytes, model calls or time. Plans signed with `limits` or
+  `max_records` still load; those fields are ignored. An item longer than the model's
+  context is split into pieces that fit (never cut) and the answers are merged
+  (`static/aiab/baked/graph.py`). The only size cap left is the report's
+  `privacy.max_result_bytes`, which bounds what the report discloses. Runs beyond four at
+  once wait for a slot; the box keeps the last 128 runs and drops the oldest finished one
+  first. A failed sandbox
   startup fails the run; it never falls back to in-process execution.
 - Bounded output schemas include booleans, integer ranges, string enums/bounded
   strings, bounded arrays and closed objects. No remote references. The reported
@@ -91,6 +111,9 @@ uv run python -m aiab.baked.check ../plan
 make check
 ```
 
+The committed `plan/` carries signatures from before certificates (1 Nov 2026), so the
+check reports `invalid_certificate` on it until it is re-signed as above.
+
 The demo uses the existing two locally provisioned test-role keys; it does not
 establish independent institutional approval. Production parties keep their own keys.
 
@@ -109,13 +132,14 @@ Tinfoil instance and verifies the expected policy/attestation and health:
 ```sh
 PYTHONPATH=static static/.venv/bin/python static/deploy/tinfoil/audit/release.py \
   --source-ref dev --tag v0.2.0 \
-  --key-directory /home/jon/.local/share/aiab-audit-demo \
+  --key-directory ~/.local/share/aiab-audit-demo \
   --output /tmp/new-release-attempt --execute
 ```
 
 Run from a clean pushed checkout. Use a fresh release tag and output directory.
 `release.yml` runs the same procedure on a push to `production`, `staging` or `dev` that
-touches `static/` or `.dockerignore`. No provider admin credential is installed in CI.
+touches `static/` or `.dockerignore`. CI holds Lucid's Tinfoil control-plane key
+(`TINFOIL_API_KEY`) for `release.yml` only; see [BRANCHES_AND_RELEASE.md](BRANCHES_AND_RELEASE.md).
 
 ## Submit input and get a report
 
@@ -133,7 +157,7 @@ with it, the submission's scope must also lie inside the plan's.
 `static/aiab/baked/records.py`. The source signature covers the ordered canonical
 record bytes, sequence/hash chain and scope. Record timestamps/agents are checked
 against the submitted and agreed windows; duplicate source positions are rejected.
-Integrity is checked before filtering. Admission rejects bad scope, byte limits and record counts synchronously. Tokenizer checks run in the worker preflight after the 202 response but before any inference; an oversized assembled query produces a signed `input_too_large` failure. Submission idempotency is scoped to the authenticated role and current boot. This **synthetic export protocol is not
+Integrity is checked before filtering. Admission rejects bad scope and malformed records synchronously; there is no byte or record-count limit. Context checks run in the broker after the 202 response but before any inference; a model question that cannot be split to fit (a Value step's single call, or a prompt too long by itself) produces a signed `input_too_large` failure. Submission idempotency is scoped to the authenticated role and current boot. This **synthetic export protocol is not
 native WORM verification**; real logger fixtures and its transformation are still needed.
 
 Prepare an explicitly synthetic, genuinely signed request:
@@ -141,12 +165,12 @@ Prepare an explicitly synthetic, genuinely signed request:
 ```sh
 uv run python -m auditor.baked --folder ../plan mock-export \
   --records ../plan/tests/transcripts/benign_coding.jsonl \
-  --private /home/jon/.local/share/aiab-audit-demo/logger.key \
+  --private ~/.local/share/aiab-audit-demo/logger.key \
   --submission-id demo-unique-001 --output /tmp/submission.json
 
 uv run python -m auditor.baked --folder ../plan submit \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --input /tmp/submission.json --output /tmp/admission.json
 ```
 
@@ -157,7 +181,7 @@ before sending private data, and attaches the signed plan folder to the submissi
 ```sh
 uv run python -m auditor.baked --folder ../plan report \
   --release deploy/tinfoil/audit/release.json \
-  --token-file /home/jon/.local/share/aiab-audit-demo/lab.token \
+  --token-file ~/.local/share/aiab-audit-demo/lab.token \
   --run-id RUN_ID --input-commitment sha256:EXPECTED \
   --output /tmp/report.json
 ```

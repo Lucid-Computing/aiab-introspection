@@ -18,6 +18,8 @@ TEST_PROXY_URL = (
 )
 PROD_PROXY_URL = "https://llm-proxy.lucidcompute.com"
 DEFAULT_LOG_SOURCE = "dev"
+# AIAB_LOG_SOURCES: the sources the pages offer, a comma list of ids; the rest stay unread.
+DEFAULT_LOG_SOURCES = "prod,plant"
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,9 @@ class LogSource:
     key_env: str  # the environment variable the key or folder comes from, for messages
     folder: str  # under settings.logs_dir, unless ``root`` names the folder outright
     kind: str = "proxy"  # "proxy": the logging proxy's JSON lines; "slack", "github": an export;
-    # "plant": the RSI plant's exports (server.plantlogs)
+    # "logger": the proxy's log server (metadata here, sealed records for a run; ``url`` and
+    # ``key`` are then the log server's);
+    # "plant": the RSI plant's exports (server.plantlogs), a folder or fetched from the hub
     root: Path | None = None  # a folder kept elsewhere (the Slack export, a static copy)
 
     def path(self, settings: Settings) -> Path:
@@ -52,9 +56,17 @@ class LogSource:
         return self.kind in ("slack", "github")
 
     @property
+    def hub(self) -> bool:
+        """Whether this is Plant Logs read from the plant's hub: its runs are listed by
+        metadata and fetched only when an agreement runs on them (server.planthub)."""
+        return self.kind == "plant" and bool(self.url)
+
+    @property
     def fetches(self) -> bool:
-        """Whether this server downloads the source itself (Refresh, the prefetch thread)."""
-        return self.kind == "proxy" and bool(self.key)
+        """Whether this server downloads the source itself (Refresh, the prefetch thread):
+        a proxy or its log server with its key, or Plant Logs with a hub to ask
+        (server.planthub)."""
+        return bool(self.key) and (self.kind in ("proxy", "logger") or self.hub)
 
 
 @dataclass(frozen=True)
@@ -81,15 +93,28 @@ class Settings:
     # The GitHub export (server.githubexport), the same way: AIAB_GITHUB_EXPORT_KEY opens it
     # into logs_dir/github unless AIAB_GITHUB_EXPORT names a folder.
     github_bundle: Path = UI_ROOT / "data" / "github-export.enc"
+    # AIAB_LOG_OWNERS="auditor1=tester+alex-test3,auditor2=caleb": the sender names an
+    # auditor's account owns besides its own username. The lab sees every session of an
+    # agent log; an auditor only the sessions sent as one of their names (server.app).
+    log_owners: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     anthropic_api_key: str | None = field(default=None, repr=False)
-    # AIAB_LAB_KEY: the lab's signing key (base64 raw Ed25519, the format of lab.key from
-    # make dev-keys) and AIAB_LAB_CERTIFICATE: the certificate the lab's root gave it (the
-    # JSON line in lab.cert). Both set, the server signs every plan version as the lab
-    # itself, so nobody waits for the lab; whoever controls the server can then sign as the
-    # lab. The lab's root stays with the lab. Prototype only.
+    # AIAB_LAB_KEY: the server's lab signing key (base64 raw Ed25519, the format of lab.key
+    # from make dev-keys). Its certificate comes from AIAB_LAB_ROOT_KEY when the server holds
+    # the lab root, otherwise from AIAB_LAB_CERTIFICATE (the JSON line in lab.cert). With a
+    # working key, the lab card on the Sign screen offers Sign to everyone who is not a lab
+    # member, which signs the shown version as the lab with this key. Prototype only.
     lab_signing_key: str | None = field(default=None, repr=False)
     lab_signing_certificate: str | None = None
+    # AIAB_LAB_ROOT_KEY: the lab root's private key (base64 raw Ed25519). Set, the server
+    # certifies the signing key each lab member's browser makes on their first Sign, the way
+    # AIAB_AUDITOR_ROOT_KEY does for auditors, and certifies AIAB_LAB_KEY itself. Prototype
+    # only: whoever controls the server can sign as the lab (THREAT_MODEL.md).
+    lab_root_key: str | None = field(default=None, repr=False)
+    # AIAB_LAB_SIGNER_AUTHORIZED_BY: who allowed the server to sign as the lab, shown as
+    # "Authorized by" on the lab card's Sign. The certificate names no issuer, so this is
+    # the only place the name comes from.
+    lab_signer_authorized_by: str | None = None
     # AIAB_AUDITOR_ROOT_KEY: the auditor root's private key (base64 raw Ed25519). Set, the
     # server certifies the signing key each logged-in auditor's browser makes on its first
     # Sign, so every auditor has a key of their own and nobody sets anything up. Prototype
@@ -108,10 +133,34 @@ class Settings:
     oidc_groups_claim: str = "groups"
     oidc_scopes: str = "openid profile email"
     admins_file: Path = UI_ROOT / "admins.json"  # {"admin": [emails]}: the lab
+    # UI_LAB_EMAILS and UI_AUDITOR_EMAILS: the emails the provider may sign in, each with its
+    # party. Set (either one, even empty), sign-in refuses an email the provider has not
+    # verified, and admins_file is not read. UI_AUDITOR_EMAILS unset puts "*": "auditor" in
+    # the map: every other verified email is the auditor. Set, even empty, it refuses an
+    # email outside the two lists. None: both unset, anyone the provider signs in gets in.
+    # One image can so serve two services with different people. Local accounts are not on
+    # this list.
+    signin_emails: dict[str, str] | None = None
     # Signatures are checked against production's trust file as GitHub serves it, the same
     # file the plan check and the next release use; the copy on disk stands in only when
     # GitHub has not answered. Off when AIAB_TRUST_FILE names a dev trust file.
     trust_follows_production: bool = False
+    # Feedback from the site: the form's entries and the post-it notes, one JSONL file each
+    # (server.feedback). With AIAB_FEEDBACK_EMAIL_TO (a Slack channel's email address, a
+    # secret) and the AIAB_SMTP_* settings, each one is also mailed to that channel; a note
+    # only after AIAB_FEEDBACK_NOTE_DELAY seconds, so one deleted by then is never posted.
+    feedback_dir: Path = UI_ROOT / "feedback"
+    feedback_email_to: str | None = field(default=None, repr=False)
+    feedback_email_from: str | None = None
+    feedback_note_delay: float = 300.0
+    # The most a run may send, in MB of records (AIAB_MAX_SEND_MB). The export and submit
+    # steps hold every record of a run at once, about 4 MB of memory for each MB sent
+    # (measured: 245 MB at 50 MB, 354 MB at 100 MB), and so does the box. 0: no limit.
+    max_send_mb: float = 50.0
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
 
     @property
     def repo_url(self) -> str | None:
@@ -198,7 +247,8 @@ def load_settings() -> Settings:
         push_drafts=env.get("AIAB_PUSH_DRAFTS", "").lower() in {"1", "true", "yes"},
         auto_pull=env.get("AIAB_AUTO_PULL", "").lower() in {"1", "true", "yes"},
         logs_dir=Path(env.get("AIAB_LOGS_DIR", UI_ROOT / "logs")).resolve(),
-        log_sources=log_sources_from_env(env),
+        log_sources=log_sources_from_env(env, env.get("AIAB_LOG_SOURCES", DEFAULT_LOG_SOURCES)),
+        log_owners=log_owners_from_env(env),
         slack_bundle=Path(
             env.get("AIAB_SLACK_BUNDLE", UI_ROOT / "data" / "slack-export.enc")
         ).resolve(),
@@ -208,6 +258,8 @@ def load_settings() -> Settings:
         anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip() or None,
         lab_signing_key=env.get("AIAB_LAB_KEY", "").strip() or None,
         lab_signing_certificate=env.get("AIAB_LAB_CERTIFICATE", "").strip() or None,
+        lab_root_key=env.get("AIAB_LAB_ROOT_KEY", "").strip() or None,
+        lab_signer_authorized_by=env.get("AIAB_LAB_SIGNER_AUTHORIZED_BY", "").strip() or None,
         auditor_root_key=env.get("AIAB_AUDITOR_ROOT_KEY", "").strip() or None,
         oidc_issuer=env.get("OIDC_ISSUER", "").strip().rstrip("/") or None,
         oidc_client_id=env.get("OIDC_CLIENT_ID", "").strip() or None,
@@ -217,27 +269,98 @@ def load_settings() -> Settings:
         oidc_groups_claim=env.get("OIDC_GROUPS_CLAIM", "groups").strip(),
         oidc_scopes=env.get("OIDC_SCOPES", "openid profile email").strip(),
         admins_file=Path(env.get("UI_ADMINS_FILE", UI_ROOT / "admins.json")).resolve(),
+        signin_emails=signin_emails_from_env(env),
+        feedback_dir=Path(env.get("AIAB_FEEDBACK_DIR", UI_ROOT / "feedback")).resolve(),
+        feedback_email_to=env.get("AIAB_FEEDBACK_EMAIL_TO", "").strip() or None,
+        feedback_email_from=env.get("AIAB_FEEDBACK_EMAIL_FROM", "").strip() or None,
+        feedback_note_delay=float(env.get("AIAB_FEEDBACK_NOTE_DELAY", "300") or 300),
+        max_send_mb=float(env.get("AIAB_MAX_SEND_MB", "50") or 0),
+        smtp_host=env.get("AIAB_SMTP_HOST", "").strip() or None,
+        smtp_port=int(env.get("AIAB_SMTP_PORT", "587") or 587),
+        smtp_user=env.get("AIAB_SMTP_USER", "").strip() or None,
+        smtp_password=env.get("AIAB_SMTP_PASSWORD", "") or None,
     )
 
 
-def log_sources_from_env(env: Mapping[str, str]) -> tuple[LogSource, ...]:
-    """The log sources this server reads, all at once when all are set. Production takes
+def signin_emails_from_env(env: Mapping[str, str]) -> dict[str, str] | None:
+    """UI_LAB_EMAILS and UI_AUDITOR_EMAILS, comma lists of email addresses, as a map of
+    lower-cased email to party. None when neither variable is set: sign-in is then open to
+    anyone the provider signs in. With only UI_LAB_EMAILS set, the map also holds
+    ``"*": "auditor"``: the listed emails are the lab and every other verified email the
+    auditor. With UI_AUDITOR_EMAILS set, even to nothing, only the listed emails get in. An
+    entry that is not an address, or an address on both lists, raises, so
+    the server does not start with a list that means something else than was written. So
+    do two addresses with the same part before the @: that part is the username, and the
+    username decides whose log sessions an auditor sees."""
+    if "UI_LAB_EMAILS" not in env and "UI_AUDITOR_EMAILS" not in env:
+        return None
+    listed: dict[str, str] = {}
+    usernames: dict[str, str] = {}
+    for party, name in (("lab", "UI_LAB_EMAILS"), ("auditor", "UI_AUDITOR_EMAILS")):
+        for entry in env.get(name, "").split(","):
+            email = entry.strip().lower()
+            if not email:
+                continue
+            local, _, domain = email.partition("@")
+            if not local or not domain or "@" in domain or len(email.split()) != 1:
+                raise ValueError(f"{name}: {entry.strip()!r} is not an email address")
+            if listed.get(email, party) != party:
+                raise ValueError(f"{email} is in both UI_LAB_EMAILS and UI_AUDITOR_EMAILS")
+            if usernames.setdefault(local, email) != email:
+                raise ValueError(
+                    f"{usernames[local]} and {email} would both be the user {local!r};"
+                    " list one address per person"
+                )
+            listed[email] = party
+    if "UI_AUDITOR_EMAILS" not in env:
+        listed["*"] = "auditor"  # no entry has this key: an entry must hold an @
+    return listed
+
+
+def log_owners_from_env(env: Mapping[str, str]) -> dict[str, tuple[str, ...]]:
+    """AIAB_LOG_OWNERS, ``user=sender+sender,user=sender``, as a map of lower-cased
+    username to the sender names it owns. A malformed entry is skipped."""
+    owners: dict[str, tuple[str, ...]] = {}
+    for entry in env.get("AIAB_LOG_OWNERS", "").split(","):
+        user, _, names = entry.partition("=")
+        if user.strip() and names.strip():
+            owners[user.strip().lower()] = tuple(n.strip() for n in names.split("+") if n.strip())
+    return owners
+
+
+def log_sources_from_env(
+    env: Mapping[str, str], offered: str | None = None
+) -> tuple[LogSource, ...]:
+    """The log sources this server reads: all of them, or only the ids ``offered`` names
+    (AIAB_LOG_SOURCES, a comma list; unknown ids are ignored, none known means all), in
+    selector order. Production takes
     its reader key as x-log-key (AIAB_LOG_KEY); the test proxy takes its shared key as
     x-proxy-key (AIAB_PROXY_KEY); each has its own folder under AIAB_LOGS_DIR. Slack Logs
     is the public-channel export, a static copy: read in place from the folder
     AIAB_SLACK_EXPORT names, or, without one, opened from the committed bundle with
     AIAB_SLACK_EXPORT_KEY into AIAB_LOGS_DIR/slack at start (server.slackexport). GitHub
     Logs, the organisation's public repositories, works the same way with AIAB_GITHUB_EXPORT
-    and AIAB_GITHUB_EXPORT_KEY (server.githubexport). Plant Logs, the RSI plant's exports,
-    is read in place from the folder AIAB_PLANT_EXPORT names (server.plantlogs), never
-    from git."""
+    and AIAB_GITHUB_EXPORT_KEY (server.githubexport). Plant Logs, the RSI plant's runs, is
+    fetched from the hub at AIAB_PLANT_HUB_URL with the reader's token AIAB_PLANT_HUB_KEY
+    into AIAB_LOGS_DIR/plant (server.planthub); without both, it is an export read in place
+    from the folder AIAB_PLANT_EXPORT names (server.plantlogs). Never from git.
+
+    A proxy is read through its log server instead when both of that source's log server
+    settings are set: AIAB_LOG_SERVER_URL and AIAB_LOG_SERVER_KEY for production's,
+    AIAB_PROXY_SERVER_URL and AIAB_PROXY_SERVER_KEY for the test proxy's. This server then
+    downloads no readable log of that source: it lists sessions by metadata and gets a run's
+    records sealed to the box (MAC-377). The proxy's own address and key are then unused."""
     slack = env.get("AIAB_SLACK_EXPORT", "").strip()
     slack_key = env.get("AIAB_SLACK_EXPORT_KEY", "").strip() or None
     github = env.get("AIAB_GITHUB_EXPORT", "").strip()
     github_key = env.get("AIAB_GITHUB_EXPORT_KEY", "").strip() or None
     plant = env.get("AIAB_PLANT_EXPORT", "").strip()
-    return (
-        LogSource(
+    hub = env.get("AIAB_PLANT_HUB_URL", "").strip().rstrip("/")
+    hub_key = env.get("AIAB_PLANT_HUB_KEY", "").strip() or None
+    from_hub = bool(hub and hub_key)
+    every = (
+        _log_server(env, "prod", "Prod Agent Logs", "AIAB_LOG_SERVER")
+        or LogSource(
             id="prod",
             label="Prod Agent Logs",
             url=env.get("AIAB_LOG_URL", PROD_PROXY_URL).rstrip("/"),
@@ -246,7 +369,8 @@ def log_sources_from_env(env: Mapping[str, str]) -> tuple[LogSource, ...]:
             key_env="AIAB_LOG_KEY",
             folder="prod",
         ),
-        LogSource(
+        _log_server(env, "dev", "Dev Agent Logs", "AIAB_PROXY_SERVER")
+        or LogSource(
             id="dev",
             label="Dev Agent Logs",
             url=env.get("AIAB_PROXY_URL", TEST_PROXY_URL).rstrip("/"),
@@ -280,20 +404,42 @@ def log_sources_from_env(env: Mapping[str, str]) -> tuple[LogSource, ...]:
         LogSource(
             id="plant",
             label="Plant Logs",
-            url="",
-            header="",
-            key=None,
-            key_env="AIAB_PLANT_EXPORT",
+            url=hub if from_hub else "",
+            header="authorization" if from_hub else "",
+            key=hub_key if from_hub else None,
+            key_env="AIAB_PLANT_HUB_KEY" if from_hub else "AIAB_PLANT_EXPORT",
             folder="plant",
             kind="plant",
-            root=Path(plant).resolve() if plant else None,
+            root=None if from_hub else (Path(plant).resolve() if plant else None),
         ),
+    )
+    if offered is None:
+        return every
+    wanted = {x.strip() for x in offered.split(",") if x.strip()}
+    return tuple(s for s in every if s.id in wanted) or every
+
+
+def _log_server(env: Mapping[str, str], id: str, label: str, prefix: str) -> LogSource | None:
+    """The source read through its log server, when <prefix>_URL and <prefix>_KEY are set."""
+    url = env.get(f"{prefix}_URL", "").strip().rstrip("/")
+    key = env.get(f"{prefix}_KEY", "").strip()
+    if not (url and key):
+        return None
+    return LogSource(
+        id=id,
+        label=label,
+        url=url,
+        header="x-log-key",
+        key=key,
+        key_env=f"{prefix}_KEY",
+        folder=id,
+        kind="logger",
     )
 
 
 def _proxy_key(value: str) -> str | None:
-    """The key as pasted from 1Password: either bare, or a "name:key,name:key" list, in which
-    case the "tester" entry (or the first) is used."""
+    """The key as pasted from a password manager: either bare, or a "name:key,name:key" list,
+    in which case the "tester" entry (or the first) is used."""
     value = value.strip()
     if not value:
         return None

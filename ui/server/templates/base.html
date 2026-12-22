@@ -1,28 +1,33 @@
+{% from "_icons.html" import party_icon, feedback_icon %}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}AIAB agreement{% endblock %}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap" rel="stylesheet">
+<title>Snoopy | Lucid Computing</title>
+<link rel="icon" type="image/svg+xml" href="/assets/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/brand/favicon-180.png">
+<link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/swiss.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/assets/aiab.css?v={{ asset_version }}">
+<script src="/assets/select.js?v={{ asset_version }}" defer></script>
+<script src="/assets/live.js?v={{ asset_version }}" defer></script>
 {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if user %} class="has-feedback"{% endif %}>
 <nav class="navbar">
-  <a class="nav-brand" href="/how"><span class="nav-wordmark">AIAB · Agreement</span></a>
+  <a class="nav-brand" href="/how"><img class="nav-logo" src="/assets/brand/lockup-ink.svg" alt="Lucid Computing" width="67" height="21"><i class="nav-sep" aria-hidden="true"></i><span class="nav-wordmark">Snoopy</span></a>
+  {% if env_tag %}<span class="env-tag">{{ env_tag }}</span>{% endif %}
+  {% if user %}
   <div class="nav-links">
     {% for href, label in [("/how", "How it works"), ("/logs", "Logs"), ("/agreements", "Agreements"), ("/runs", "Runs")] %}
     <a class="nav-link {% if active == href[1:] %}active{% endif %}" href="{{ href }}">{{ label }}</a>
     {% endfor %}
-    {% if user %}
-    <span class="chip">{{ user.display_name }} <span class="badge badge--ink">{{ user.party }}</span></span>
+    <span class="chip" title="{{ user.party }}"><span class="party-icon" aria-hidden="true">{{ party_icon(user.party) }}</span>{{ user.display_name }} <span class="chip-party">{{ user.party }}</span></span>
     <form method="post" action="/logout" class="inline"><button class="btn btn--ghost btn--sm">Log out</button></form>
-    {% endif %}
   </div>
+  {% endif %}
 </nav>
 <main class="container page {% block main_class %}{% endblock %}">
   {% if msg %}<p class="form-message success">{{ msg }}</p>{% endif %}
@@ -37,31 +42,43 @@
     <div class="row modal-actions"><button value="cancel" class="btn btn--ghost">Cancel</button><button value="ok" class="btn btn--primary">Continue</button></div>
   </form>
 </dialog>
+{% if user %}
+{% set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+{# The Feedback button, bottom right on every page: a menu with the two ways to leave
+   feedback (notes.js opens it and runs note mode). #}
+<div class="fb" id="fb" data-lab="{{ '1' if user.party == 'lab' else '' }}">
+  <div class="fb-menu" id="fb-menu" hidden>
+    <button type="button" class="fb-choice" data-fb-write>{{ feedback_icon("write") }}<span><strong>Write feedback</strong><small>Tell us anything.</small></span></button>
+    <button type="button" class="fb-choice" data-fb-note>{{ feedback_icon("note") }}<span><strong>Stick a note on this page</strong><small>Click anywhere to place a post-it.</small></span></button>
+    <div class="fb-more"{% if user.party != "lab" %} hidden{% endif %}><button type="button" class="fb-link" data-fb-toggle hidden></button>{% if user.party == "lab" %}<a class="fb-link" href="/feedback">All feedback</a>{% endif %}</div>
+  </div>
+  <button type="button" class="fb-button" aria-label="Feedback" aria-expanded="false" aria-controls="fb-menu"><span class="fb-circle">{{ feedback_icon("bubble") }}</span><span class="fb-label" aria-hidden="true">Feedback</span></button>
+</div>
+<div class="fb-banner" id="fb-banner" role="status" hidden><span></span><button type="button" class="btn btn--ghost btn--sm">Cancel</button></div>
+<dialog id="feedback" class="modal">
+  <form method="post" action="/feedback" class="feedback-form">
+    <input type="hidden" name="page" value="{{ here }}">
+    <textarea class="prose" name="text" aria-label="Feedback" maxlength="4000" required></textarea>
+    <div class="field feedback-name"><label for="feedback-name">Name <span class="text-muted">optional</span></label><input id="feedback-name" name="name" maxlength="80" autocomplete="name"></div>
+    <div class="row modal-actions"><button type="button" class="btn btn--ghost" data-closes="feedback">Cancel</button><button class="btn btn--primary">Send</button></div>
+  </form>
+</dialog>
+<script src="/assets/notes.js?v={{ asset_version }}" defer></script>
+{% endif %}
 <div id="busy" class="busy" hidden><div class="busy-box"><span class="spinner" aria-hidden="true"></span><p id="busy-text"></p></div></div>
 <script>
-  // Forms with data-busy show the spinner above while the server works (a key submission takes a few
-  // seconds: fetch, branch, push). It appears on the real submit, after any confirmation.
+  // Forms with data-confirm open the dialog above instead of submitting straight away, and
+  // forms with data-busy show the spinner above while the server works (a key submission
+  // takes a few seconds: fetch, branch, push). The spinner appears on the real submit, after
+  // any confirmation. Both listen on the document, so a form that a background refresh
+  // (live.js) put on the page asks and shows like the ones the page came with.
   (function () {
     var busy = document.getElementById("busy");
-    document.querySelectorAll("form[data-busy]").forEach(function (form) {
-      form.addEventListener("submit", function (event) {
-        // A form that also confirms submits twice: once to open the dialog (cancelled
-        // here), once for real after "Continue". Only the real one shows the spinner.
-        if (event.defaultPrevented || !busy) return;
-        if (form.dataset.confirm && !form.dataset.confirmed) return;
-        document.getElementById("busy-text").textContent = form.dataset.busy;
-        busy.hidden = false;
-      });
-    });
-    window.addEventListener("pageshow", function () { if (busy) busy.hidden = true; });
-  })();
-  // Forms with data-confirm open the dialog above instead of submitting straight away.
-  (function () {
     var dialog = document.getElementById("confirm");
-    if (!dialog || !dialog.showModal) return;
-    document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-      form.addEventListener("submit", function (event) {
-        if (form.dataset.confirmed) return;
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!form || !form.dataset || event.defaultPrevented) return;
+      if (form.dataset.confirm && !form.dataset.confirmed && dialog && dialog.showModal) {
         event.preventDefault();
         var submitter = event.submitter;
         document.getElementById("confirm-text").textContent = form.dataset.confirm;
@@ -70,9 +87,21 @@
           if (dialog.returnValue === "ok") { form.dataset.confirmed = "1"; form.requestSubmit(submitter); }
         }, { once: true });
         dialog.showModal();
-      });
+        return;
+      }
+      if (form.dataset.busy && busy) {
+        document.getElementById("busy-text").textContent = form.dataset.busy;
+        busy.hidden = false;
+      }
     });
+    window.addEventListener("pageshow", function () { if (busy) busy.hidden = true; });
   })();
+  // Buttons with data-closes close the dialog of that id (Cancel in the Feedback dialog; a
+  // plain button, so Enter in the form still sends).
+  document.querySelectorAll("[data-closes]").forEach(function (button) {
+    var dialog = document.getElementById(button.dataset.closes);
+    if (dialog) button.addEventListener("click", function () { dialog.close(); });
+  });
 </script>
 {% if key_wait %}
 <script>
@@ -87,7 +116,7 @@
     var note = " · this usually takes about 3 minutes";
     text.textContent = "Public key of the " + party + " · waiting for the pull request" + note;
     busy.hidden = false;
-    document.querySelectorAll("nav, main").forEach(function (el) { el.setAttribute("inert", ""); });
+    document.querySelectorAll("nav, main, .fb").forEach(function (el) { el.setAttribute("inert", ""); });
     window.addEventListener("pageshow", function () { if (waiting) busy.hidden = false; });
     function poll() {
       fetch("/keys/status.json", { cache: "no-store", credentials: "same-origin" })

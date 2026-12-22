@@ -26,6 +26,19 @@ organisation's public repositories, is read the same way by ``server.githublogs`
 (or per repository and day for commits). The session layer below
 (``Session``, ``sessions``, ``to_box_records``) takes either kind of record.
 
+A proxy can also be read through its log server (``logger/`` in this repository, run on the
+proxy's machine): a ``LogSource`` of kind "logger". Then nothing readable is downloaded.
+``GET /v1/sessions`` gives the sessions and calls as metadata, which become light
+``Request``s holding the kind of each record but no text, and a run asks ``POST /v1/export``
+for the chosen sessions' records, each sealed to the box's key (``run_records``). This
+server signs and forwards them and never holds what was said (MAC-377).
+
+Plant Logs with a hub to ask (``server.planthub``) is read the same way as a log server:
+the hub's runs are listed by metadata, each part of a run a session with no text
+(``PlantPart``), and a run fetches the chosen parts from the hub and writes them to the
+run's file a record at a time (``write_run_records``), so a run of any length costs the
+memory of one call (MAC-528).
+
 The pages work from a light index (``load_index``): one ``Request`` per call with the
 listing fields, the message count, the first user text, the parts a run sends to the box,
 and where the line sits on disk, but no conversation. A call's full conversation is parsed
@@ -52,7 +65,7 @@ from pathlib import Path
 from server import githublogs, plantlogs, slacklogs
 from server.config import LogSource, Settings
 from server.githublogs import GitHubPost
-from server.plantlogs import PlantRecord
+from server.plantlogs import PlantPart, PlantRecord
 from server.slacklogs import SlackMessage
 
 SESSION_GAP_SECONDS = 30 * 60  # records from one person this close together form one session
@@ -114,11 +127,99 @@ def _http_error(error: urllib.error.HTTPError, path: str) -> ProxyError:
     return ProxyError(f"the proxy answered HTTP {error.code} for {path}")
 
 
+def _server(source: LogSource, method: str, path: str, body: dict | None = None) -> dict:
+    """One call to the source's log server, answered as JSON."""
+    request = _request(source, path)
+    request.method = method
+    if body is not None:
+        request.data = json.dumps(body).encode()
+        request.add_header("content-type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        try:
+            detail = json.loads(error.read()).get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        if error.code in (401, 403):
+            raise ProxyError("the log server refused the key; it may have changed") from None
+        if isinstance(detail, dict) and detail.get("error") == "unknown_sessions":
+            raise ProxyError(
+                "the log server no longer holds these sessions: "
+                + ", ".join(map(str, detail.get("sessions") or ()))
+            ) from None
+        raise ProxyError(
+            f"the log server answered HTTP {error.code} for {path}"
+            + (f": {detail}" if isinstance(detail, str) else "")
+        ) from None
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise ProxyError(f"the log server is not answering: {error}") from None
+
+
+def _sync_server(source: LogSource) -> dict:
+    """Ask the log server to read the proxy's files again, then take its sessions as the
+    index: metadata only, so there is nothing to keep on disk."""
+    result = _server(source, "POST", "/v1/sync")
+    listed = _server(source, "GET", "/v1/sessions").get("sessions") or []
+    requests = sorted((r for s in listed for r in _server_calls(s)), key=lambda r: r.time)
+    state = _state(source)
+    with state["index_lock"]:
+        state["index"].update(stamp=("logger", time.time()), requests=requests, by_line={})
+    return {
+        "new": result.get("new", 0),
+        "segments": result.get("segments", 0),
+        "live_entries": result.get("live", 0),
+        "live_first": None,
+    }
+
+
+def _server_calls(session: dict) -> list[Request]:
+    """One light ``Request`` per call of a log server's session. ``parts`` names the kind of
+    each record the box will get, with no text: enough to count and to check a Log
+    Source's filter, never something to send (``run_records`` asks the log server)."""
+    out = []
+    for c in session.get("calls") or ():
+        try:
+            when = datetime.fromisoformat(str(c["ts"]).replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError):
+            continue
+        out.append(
+            Request(
+                id=str(c.get("id", "")),
+                time=when,
+                who=str(c.get("who", session.get("who", "?"))),
+                status=c.get("status"),
+                duration_s=c.get("duration_s"),
+                session_id=str(session.get("id", "")),
+                model=c.get("model"),
+                system_text="",
+                tool_names=[],
+                messages=[],
+                response_blocks=[],
+                stop_reason=c.get("stop_reason"),
+                size=int(c.get("request_bytes") or 0),
+                raw={},
+                message_count=int(c.get("messages") or 0),
+                parts=[(str(kind), "") for kind in c.get("kinds") or ()],
+                content_bytes=int(c.get("content_bytes") or 0),
+            )
+        )
+    return out
+
+
 def sync(settings: Settings, source: LogSource) -> dict:
     """Fetch the listing, download missing segments, refresh the live part.
 
-    Returns {"new": n, "segments": total, "live_entries": m}.
+    Returns {"new": n, "segments": total, "live_entries": m}. Plant Logs is fetched from
+    the hub instead (``planthub``), which says what it did in "said".
     """
+    if source.kind == "logger":
+        return _sync_server(source)
+    if source.kind == "plant":
+        from server import planthub  # it uses this module's parser
+
+        return planthub.sync(settings, source)
     out = source.path(settings)
     out.mkdir(parents=True, exist_ok=True)
     body, _ = _get(source, "/_logs")
@@ -290,6 +391,9 @@ class Request:
     parts: list[tuple[str, str]] | None = None  # call_parts, kept by the light index
     file: str = ""  # the file the line is in, and where: set by the light index
     offset: int = -1
+    # A call read through a log server: how much text a run sends for it. Its ``parts``
+    # then hold the kinds only, with no text.
+    content_bytes: int | None = None
 
     @property
     def when(self) -> str:
@@ -319,7 +423,8 @@ class Request:
         return f"{self.size / 1024:.1f} KB"
 
 
-Record = Request | SlackMessage | GitHubPost | PlantRecord  # calls, posts or plant records
+# Calls, posts, a plant's records, or the parts of a plant's runs on its hub.
+Record = Request | SlackMessage | GitHubPost | PlantRecord | PlantPart
 
 
 @dataclass
@@ -331,17 +436,23 @@ class Session:
     @property
     def title(self) -> str:
         """A proxied session is titled by who, when and how many calls, never by what was
-        said: the text is for the box, not for this server's lists (MAC-377). A Slack or
-        GitHub session, public to begin with, is titled by its first post."""
+        said: the text is for the box, not for this server's lists (MAC-377). A Slack
+        or GitHub session is titled the same way."""
         n = len(self.records)
         if isinstance(self.records[0], Request):
             return f"{self.who} · {self.started_short} · {n} call{'s' if n != 1 else ''}"
+        if isinstance(self.records[0], PlantPart):  # on the hub: its size, not its records
+            part = self.records[0]
+            return f"{part.label} · {self.started_short} · {part.size_text}"
         if isinstance(self.records[0], PlantRecord):
-            return f"{self.who} · {self.started_short} · {n} record{'s' if n != 1 else ''}"
-        for r in self.records:
-            if r.title_text:
-                return _one_line(r.title_text, 80)
-        return "(no text)"
+            what = self.records[0].label
+            return f"{what} · {self.started_short} · {n} record{'s' if n != 1 else ''}"
+        if isinstance(self.records[0], SlackMessage):
+            # Slack is shown by metadata only as well: the channel, when, how many messages.
+            channel = self.records[0].channel
+            return f"#{channel} · {self.started_short} · {n} message{'s' if n != 1 else ''}"
+        # GitHub likewise: the thread or the day of commits (the session id), and how many posts.
+        return f"{self.id} · {n} post{'s' if n != 1 else ''}"
 
     @property
     def started(self) -> str:
@@ -398,10 +509,17 @@ def load_index(settings: Settings, source: LogSource) -> list[Record]:
     indexed is not parsed again, since the live part is re-downloaded whole on every sync.
     A Slack or GitHub source gives its posts instead (``slacklogs``, ``githublogs``)."""
     state = _state(source)
+    if source.kind == "logger":  # filled by each sync; nothing is on disk
+        return state["index"]["requests"]
+    if source.hub:  # the hub's list of runs, read from the disk each time and not kept
+        from server import planthub
+
+        return planthub.parts(source.path(settings))
     with state["index_lock"]:
         index = state["index"]
         paths = _paths(settings, source)
-        stamp = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
+        stamped = paths + plantlogs.table_files(paths) if source.kind == "plant" else paths
+        stamp = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in stamped)
         if index["stamp"] == stamp:
             return index["requests"]
         if source.kind == "slack":
@@ -548,18 +666,6 @@ def sessions(records: list[Record]) -> list[Session]:
 # ---- box records, for a run --------------------------------------------------------------
 
 
-# What one record may carry. Tool results (file contents, command output) and tool inputs
-# can be enormous, and the plan allows 100 KB per run, so they are cut, head first.
-CONTENT_LIMITS = {"request": 8000, "response": 8000, "tool_call": 2000, "tool_result": 2000}
-
-
-def _cut(text: str, limit: int) -> str:
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    return text[:limit].rstrip() + f"\n… [cut here; {len(text):,} characters in all]"
-
-
 def call_parts(r: Request) -> list[tuple[str, str]]:
     """(kind, content) pairs for one call, in order: the newest user turn (its text and the
     tool results it carries), then the model's answer (its text and the tool calls it
@@ -587,7 +693,9 @@ def call_parts(r: Request) -> list[tuple[str, str]]:
         if b["kind"] == "tool_use":
             name = b["label"].removeprefix("tool call: ")
             parts.append(("tool_call", f"{name} {b['text']}"))
-    return [(kind, _cut(body, CONTENT_LIMITS[kind])) for kind, body in parts if body.strip()]
+    # Whole, however long: the box splits a text longer than the model's context, and a
+    # run has no size limit, so nothing is cut here.
+    return [(kind, body.strip()) for kind, body in parts if body.strip()]
 
 
 def box_records(records: list[Record]) -> list[dict]:
@@ -611,7 +719,7 @@ def to_box_records(records: list[Record]) -> list[dict]:
         ts = datetime.fromtimestamp(r.time, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         parts = call_parts(r) if isinstance(r, Request) else r.parts
         for kind, content in parts:
-            content = _cut(content, CONTENT_LIMITS[kind])
+            content = content.strip()
             out.append(
                 {
                     "stream": "proxy",
@@ -625,6 +733,127 @@ def to_box_records(records: list[Record]) -> list[dict]:
                 }
             )
     return out
+
+
+def on_hub(records: list[Record]) -> bool:
+    """Whether these are parts of a plant's runs on its hub: nothing is built from them
+    here, a run fetches them."""
+    return bool(records) and all(isinstance(r, PlantPart) for r in records)
+
+
+def sendable(records: list[Record]) -> bool:
+    """Whether a run would send anything for these records."""
+    return on_hub(records) or bool(box_records(records))
+
+
+def sent_bytes(records: list[Record], built: list[dict]) -> int:
+    """How much a run sends for these records, in bytes. A log server's calls say it
+    themselves; a part of a plant's run is as large as the hub holds it, which is more
+    than is sent; anything else is measured on the records built here."""
+    if on_hub(records):
+        return sum(r.size or 0 for r in records)
+    known = [r.content_bytes for r in records if isinstance(r, Request)]
+    if known and all(k is not None for k in known):
+        return sum(known)
+    return len(json.dumps(built).encode("utf-8"))
+
+
+def sent_kb(records: list[Record], built: list[dict]) -> float:
+    return round(sent_bytes(records, built) / 1024, 1)
+
+
+def run_records(picks: list[tuple[LogSource, Session]]) -> list[dict]:
+    """What a run sends for the chosen sessions, each with the source it came from.
+
+    A log server's sessions come from that server, already sealed to the box: this server
+    never sees their text. Each server's export gets its own range of record numbers, and
+    the records built here (Slack, GitHub, a plant, a proxy read directly) are numbered
+    past them, since the box refuses two records at one position."""
+    servers: dict[str, tuple[LogSource, list[str]]] = {}
+    local: list[Record] = []
+    for source, session in picks:
+        if source.kind == "logger":
+            servers.setdefault(source.id, (source, []))[1].append(session.id)
+        else:
+            local.extend(session.records)
+    sealed: list[dict] = []
+    for source, ids in servers.values():
+        answer = _server(source, "POST", "/v1/export", {"sessions": ids, "offset": len(sealed)})
+        records = answer.get("records")
+        if not isinstance(records, list) or not all(
+            isinstance(r, dict) and r.get("enc") and r.get("boot_id") for r in records
+        ):
+            raise ProxyError(f"{source.label}: the log server's export is not sealed records")
+        sealed.extend(records)
+    if len({r["boot_id"] for r in sealed}) > 1:
+        raise ProxyError("the log servers sealed to different boxes; one run goes to one box")
+    built = box_records(local)
+    taken: dict[tuple, int] = {}
+    for r in sealed:
+        at = (r["stream"], r["batch"])
+        taken[at] = max(taken.get(at, -1), r["offset"])
+    for r in built:
+        at = (r["stream"], r["batch"])
+        if at in taken:
+            r["offset"] += taken[at] + 1
+    return sealed + built
+
+
+class _Capped:
+    """A text file that refuses to grow past ``most`` bytes: a run sends no more."""
+
+    def __init__(self, out, most: int | None) -> None:
+        self.out, self.most, self.size = out, most, 0
+
+    def write(self, text: str) -> int:
+        self.size += len(text.encode("utf-8"))
+        if self.most and self.size > self.most:
+            raise ProxyError(too_large(self.most))
+        return self.out.write(text)
+
+
+def too_large(most: int) -> str:
+    return (
+        f"The sessions named are over the {most / (1 << 20):g} MB a run can send. "
+        "Tick fewer in the agreement's Log Source."
+    )
+
+
+def write_run_records(
+    picks: list[tuple[LogSource, Session]], target: Path, most: int | None = None
+) -> int:
+    """Write what a run sends for the chosen sessions to ``target``, one record a line, and
+    say how many. Past ``most`` bytes it stops with a ProxyError and nothing is kept. The
+    parts of a plant's runs are fetched from its hub and written as they
+    arrive, each part in a batch of its own past the others' (the box refuses two records
+    at one position), so they are never held whole. Everything else is ``run_records``.
+    ``target`` is in place only when all of it is written."""
+    from server import planthub  # it uses this module's parser
+
+    records = run_records([(source, s) for source, s in picks if not source.hub])
+    runs: dict[tuple[str, str], tuple[LogSource, dict[str, tuple[str, int]]]] = {}
+    batch = 1 + max((r["batch"] for r in records if r["stream"] == "proxy"), default=-1)
+    for source, session in picks:
+        if source.hub:
+            for part in session.records:
+                wanted = runs.setdefault((source.id, part.run), (source, {}))[1]
+                if part.part not in wanted:
+                    wanted[part.part] = (session.id, batch)
+                    batch += 1
+    count = len(records)
+    partial = target.with_name(target.name + ".part")
+    try:
+        with partial.open("w", encoding="utf-8") as file:
+            out = _Capped(file, most)
+            for record in records:
+                out.write(json.dumps(record) + "\n")
+            del records
+            for (_, run), (source, wanted) in runs.items():
+                count += sum(planthub.write_records(source, run, wanted, out).values())
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return count
 
 
 # ---- helpers -----------------------------------------------------------------------------

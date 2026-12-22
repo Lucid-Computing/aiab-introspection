@@ -13,8 +13,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from aiab.audit.api import create_app
 from aiab.audit.protocol import AuditError, canonical, clone, decode, sign_bytes
+from aiab.baked import executor as executor_module
 from aiab.baked.bundle import file_digest, load_bundle, make_certificate, write_certificate
 from aiab.baked.executor import execute
+from aiab.baked.models import allowed_models
 from aiab.baked.output import capacity, check_schema
 from aiab.baked.plan_ir import check_plan
 from aiab.baked.records import export_statement, scope_of, verify
@@ -268,6 +270,35 @@ async def test_broker_builds_prompts_and_preflights_each_node_before_inference(s
     ]
 
 
+async def test_each_model_block_is_asked_of_the_model_it_names(setup):
+    _, trust, _, bundle, records = setup
+    other = allowed_models(trust)[1]["id"]
+
+    class Named(MockModel):
+        def __init__(self, name, asked):
+            self.name, self.asked = name, asked
+
+        async def complete(self, content, schema, max_output_tokens):
+            self.asked.append(self.name)
+            return await super().complete(content, schema, max_output_tokens)
+
+    class Models(MockModel):
+        asked = []
+
+        def select(self, model_id):
+            return Named(model_id, self.asked)
+
+    def change(p):
+        node(p, "effects")["config"]["model"]["id"] = other
+
+    plan = clone(bundle.plan)
+    change(plan)
+    check_plan(plan, allowed_models(trust))  # the box admits it: both models are listed
+    models = Models()
+    await execute(edited(bundle, change), records, models)
+    assert models.asked == [other, trust["model"]["id"]]  # effects, then destructive
+
+
 async def test_context_preflight_all_items_before_any_inference(setup):
     _, _, _, bundle, records = setup
 
@@ -298,14 +329,6 @@ async def test_context_preflight_all_items_before_any_inference(setup):
     assert model.checked == 2 and model.calls == 0
 
 
-async def test_model_call_budget_is_enforced_by_the_parent(setup):
-    _, _, _, bundle, records = setup
-    limits = {**bundle.config["limits"], "max_model_calls_per_run": 1}
-    bundle = replace(bundle, config={**bundle.config, "limits": limits})
-    with pytest.raises(AuditError, match="input_too_large"):
-        await execute(bundle, records, MockModel())
-
-
 @pytest.mark.parametrize(
     "operation",
     [
@@ -328,7 +351,7 @@ async def test_os_boundary_even_if_source_checker_is_bypassed(setup, operation):
         await execute(bundle, records, MockModel())
 
 
-async def test_timeout_kills_worker_and_signs_failure(setup):
+async def test_plan_code_that_never_finishes_is_stopped_and_signs_failure(setup, monkeypatch):
     _, trust, _, bundle, _ = setup
     bundle = edited(
         bundle,
@@ -337,13 +360,46 @@ async def test_timeout_kills_worker_and_signs_failure(setup):
         ),
         check=False,
     )
-    cfg = clone(bundle.config)
-    cfg["limits"]["max_runtime_seconds_per_run"] = 1
+    monkeypatch.setattr(executor_module, "PLAN_CPU_SECONDS", 1)
     runtime = Runtime(trust, MockModel())
-    envelope = await asyncio.wait_for(
-        executed(runtime, replace(bundle, config=cfg), submission(setup), trust), 4
-    )
+    envelope = await asyncio.wait_for(executed(runtime, bundle, submission(setup), trust), 10)
     assert envelope["report"]["error"] == "execution_timeout"
+    await runtime.close()
+
+
+async def test_model_failure_fails_the_run_but_not_the_box(setup):
+    """Tinfoil failing one run (rate limit past the retries, a 5xx, a dropped connection)
+    signs that run as model_unavailable; health stays ready and the next run is accepted."""
+    _, trust, _, _, _ = setup
+    calls = []
+
+    class Flaky(MockModel):
+        async def complete(self, content, schema, max_output_tokens):
+            calls.append(1)
+            if len(calls) == 1:
+                raise AuditError("model_unavailable", 503)
+            return await super().complete(content, schema, max_output_tokens)
+
+    runtime = Runtime(trust, Flaky())
+    tokens = {role: role + "-" + "x" * 40 for role in ("lab", "auditor", "logger")}
+    app = create_app(runtime, tokens)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"authorization": "Bearer " + tokens["lab"]},
+    ) as client:
+        first = (await client.post("/aiab/runs", json=submission(setup))).json()["run_id"]
+        await runtime.runs[first].task
+        report = (await client.get(f"/aiab/runs/{first}/report")).json()["report"]
+        assert report["status"] == "failed" and report["error"] == "model_unavailable"
+        health = await client.get("/aiab/health")
+        assert health.status_code == 200 and health.json()["status"] == "ready"
+        response = await client.post("/aiab/runs", json=submission(setup, submission_id="case-2"))
+        assert response.status_code == 202
+        second = response.json()["run_id"]
+        await runtime.runs[second].task
+        report = (await client.get(f"/aiab/runs/{second}/report")).json()["report"]
+        assert report["status"] == "completed"
     await runtime.close()
 
 

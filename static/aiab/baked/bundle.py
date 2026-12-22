@@ -26,6 +26,7 @@ from aiab.audit.protocol import (
     DATE,
     ID,
     KEY,
+    SENDER,
     AuditError,
     canonical,
     closed,
@@ -34,6 +35,7 @@ from aiab.audit.protocol import (
     validate,
     verify_signature,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.output import check_schema
 from aiab.baked.plan_ir import LIMITS, PLAN_VERSION, PYTHON_MODULES, Analysis, check_plan
 
@@ -45,15 +47,13 @@ SCOPE = closed(
         "window_end": DATE,
         "agents": {
             "type": "array",
-            "items": ID,
+            "items": SENDER,
             "minItems": 1,
-            "maxItems": 100,
             "uniqueItems": True,
         },
     }
 )
 PLAN_FILE = "plan.json"
-MAX_PLAN_BYTES = 262144
 PARTIES = ("lab", "auditor")
 SIGNATURE = {"type": "string", "maxLength": 256}
 CERTIFICATE_KIND = "signing-key"
@@ -63,7 +63,7 @@ MAX_CERTIFICATE_BYTES = 1024
 CERTIFICATE = closed({"role": {"enum": list(PARTIES)}, "signing_key": KEY, "signature": SIGNATURE})
 SIGNED_BUNDLE = closed(
     {
-        "files": closed({PLAN_FILE: {"type": "string", "maxLength": MAX_PLAN_BYTES}}),
+        "files": closed({PLAN_FILE: {"type": "string"}}),
         "signatures": closed({role: SIGNATURE for role in PARTIES}),
         "certificates": closed({role: CERTIFICATE for role in PARTIES}),
     }
@@ -135,23 +135,17 @@ def certified_keys(certificates, trust: dict) -> dict[str, str]:
 
 def bundle_files(folder: Path) -> dict[str, bytes]:
     path = folder / PLAN_FILE
-    if (
-        folder.is_symlink()
-        or path.is_symlink()
-        or not path.is_file()
-        or path.stat().st_size > MAX_PLAN_BYTES
-    ):
+    if folder.is_symlink() or path.is_symlink() or not path.is_file():
         raise AuditError("invalid_bundle")
     return check_files_shape({PLAN_FILE: path.read_bytes()})
 
 
 def check_files_shape(files: dict[str, bytes]) -> dict[str, bytes]:
-    """Exactly the plan file, within the same bound as the folder loader."""
+    """Exactly the plan file, as the folder loader reads it."""
     if (
         not isinstance(files, dict)
         or set(files) != {PLAN_FILE}
         or not isinstance(files[PLAN_FILE], bytes)
-        or len(files[PLAN_FILE]) > MAX_PLAN_BYTES
     ):
         raise AuditError("invalid_bundle")
     return files
@@ -193,7 +187,7 @@ def check_bundle(files: dict[str, bytes], trust: dict) -> Bundle:
     raw = decode(files[PLAN_FILE])
     if len({trust[k] for k in ("lab_key", "auditor_key", "logger_key")}) != 3:
         raise AuditError("invalid_trust_roots")
-    analysis = check_plan(raw, trust["model"])  # PlanError, code invalid_plan
+    analysis = check_plan(raw, allowed_models(trust))  # PlanError, code invalid_plan
     scope = analysis.input_scope
     if scope and datetime.fromisoformat(scope["window_start"]) >= datetime.fromisoformat(
         scope["window_end"]
@@ -271,7 +265,7 @@ def restrictions(trust):
         "plan_format": PLAN_VERSION,
         "python_imports": list(PYTHON_MODULES),
         "hardware": {"tee": "Tinfoil confidential VM", "gpu": "separately attested inference"},
-        "models": [trust["model"]],
+        "models": allowed_models(trust),
         "limits": LIMITS,
         "input_serialization_version": "aiab-records/v1",
         "output_schema_subset": "bounded-json/v1",

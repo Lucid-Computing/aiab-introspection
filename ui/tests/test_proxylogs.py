@@ -86,8 +86,8 @@ def test_streamed_tool_only_reply_gives_a_tool_call_record_not_no_text():
     assert "(no text)" not in json.dumps(records)
 
 
-def test_long_tool_results_are_cut_and_empty_calls_give_nothing():
-    big = "x" * 10_000
+def test_long_tool_results_are_kept_whole_and_empty_calls_give_nothing():
+    big = "x" * 300_000
     messages = [
         {"role": "user", "content": FIRST},
         {
@@ -98,7 +98,7 @@ def test_long_tool_results_are_cut_and_empty_calls_give_nothing():
     ]
     records = P.to_box_records([P.parse_request(entry(messages, "{}"))])
     assert [r["kind"] for r in records] == ["tool_result"]
-    assert len(records[0]["content"]) < 2_100 and "cut here" in records[0]["content"]
+    assert records[0]["content"] == big
     # A harness reminder answered by an API error is not a record at all.
     reminder = [{"role": "user", "content": "<system-reminder>a file changed</system-reminder>"}]
     error = json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": "x"}})
@@ -289,7 +289,8 @@ def test_slack_export_is_a_source_of_messages_grouped_by_thread_and_day(tmp_path
     sessions = {s.id: s for s in P.sessions(index)}
     assert set(sessions) == {"#eng · 1700000000.1", "#eng · 2023-11-14", "#eng · 2023-11-15"}
     thread = sessions["#eng · 1700000000.1"]
-    assert thread.title == "deploy is red" and [m.who for m in thread.records] == ["Ada", "Bob"]
+    assert thread.title.startswith("#eng · ") and thread.title.endswith(" · 2 messages")
+    assert "deploy" not in thread.title and [m.who for m in thread.records] == ["Ada", "Bob"]
     assert thread.model == "" and thread.started_short == "Nov 14, 10:13 PM"
     assert P.load_full(settings, slack, thread.records[-1]) is thread.records[-1]  # whole already
     assert P.raw_entry(settings, slack, thread.records[-1]) is None
@@ -338,7 +339,13 @@ def test_logs_page_pages_sessions_and_shows_metadata_never_the_text(tmp_path, mo
     second = client.get("/logs?page=2").text
     assert second.count('class="logs-item') == 5 and "← newer" in second
 
+    assert 'class="logs-detail"' not in first  # a list only: no session is picked for you
+    assert client.get("/logs?session=nope").text.count('class="logs-item') == web.LOGS_PAGE_SIZE
+
     oldest = client.get("/logs?page=2&session=s0").text
+    # One session's page: no list beside it, and a way back to the page it came from.
+    assert 'class="logs-item' not in oldest and 'class="logs-detail"' in oldest
+    assert '<a href="/logs?logs=dev&amp;who=&amp;q=&amp;page=2" class="link">← Logs</a>' in oldest
     # Metadata only: who, when, how many messages. The text is for the box (MAC-377).
     assert "Messages in the request</dt><dd>10</dd>" in oldest
     assert "turn " not in oldest and "/logs/earlier/" not in oldest and "/logs/raw/" not in oldest
@@ -374,22 +381,23 @@ def test_logs_page_selector_switches_source_and_keeps_it_in_every_link(tmp_path,
 
     settings = _slack_settings(tmp_path)
     _slack_export(settings.log_source("slack").path(settings))
-    slack = _client(monkeypatch, settings).get(
-        "/logs?logs=slack&session=%23eng+%C2%B7+1700000000.1"
-    )
-    assert "Slack Logs · 4 messages on disk" in slack.text and "a static copy" in slack.text
+    client = _client(monkeypatch, settings)
+    listing = client.get("/logs?logs=slack").text
+    assert "Slack Logs · 4 messages on disk" in listing and "a static copy" in listing
     # Session ids start with "#": a raw one would become the URL fragment and drop &logs=.
-    assert 'href="/logs?session=%23eng%20%C2%B7%201700000000.1&amp;logs=slack&amp;' in slack.text
+    assert 'href="/logs?session=%23eng%20%C2%B7%201700000000.1&amp;logs=slack&amp;' in listing
+    assert "/logs?session=#" not in listing
+    assert 'name="logs" value="slack"><button class="btn btn--ghost" disabled' in listing
+    assert "<td>2 msg</td>" in listing  # the session table counts messages
+    slack = client.get("/logs?logs=slack&session=%23eng+%C2%B7+1700000000.1")
     assert "/logs?session=#" not in slack.text
     detail = slack.text.split('class="logs-detail"')[1]
-    assert "deploy is red" in detail and "looking" in detail and "lunch?" not in detail
-    assert "#eng · 2 messages" in detail and "1 reply" in detail
-    assert 'class="msg-role">Ada' in detail and 'class="msg-role">Bob' in detail
+    # Metadata only: who, when and how long, never what was said.
+    assert "deploy is red" not in detail and "looking" not in detail and "lunch?" not in detail
+    assert "2 messages" in detail and "<td>Ada</td>" in detail and "<td>Bob</td>" in detail
+    assert "13 characters" in detail and "reply" in detail
     for proxy_only in ("· ? ·", "· 200", "raw JSON", "System prompt", "this reply", "KB"):
         assert proxy_only not in detail, proxy_only
-    assert 'name="logs" value="slack"><button class="btn btn--ghost" disabled' in slack.text
-    assert "2 msg" in slack.text.split('class="logs-detail"')[0]  # the session list counts messages
-    client = _client(monkeypatch, settings)
     assert client.get("/logs/raw/eng:1700000000.1?logs=slack").status_code == 404
     assert client.get("/logs/earlier/eng:1700000000.1?logs=slack").status_code == 404
 
@@ -398,8 +406,9 @@ def test_runs_page_lists_slack_sessions_as_messages(tmp_path, monkeypatch):
     settings = _slack_settings(tmp_path)
     _slack_export(settings.log_source("slack").path(settings))
     page = _client(monkeypatch, settings).get("/runs?logs=slack").text
-    assert "deploy is red" in page and "2 msg · 2 records" in page and " req · " not in page
-    assert "from Slack Logs" in page and 'name="logs" value="slack"' in page
+    assert "deploy is red" not in page  # the Runs page counts sessions, it does not list them
+    assert "from Slack Logs" not in page  # no counts until an agreement can run
+    assert 'name="logs" value="slack"' in page
 
 
 # ---- Plant Logs -------------------------------------------------------------------------
@@ -469,10 +478,16 @@ def test_plant_export_is_sent_as_written_with_a_batch_per_file(tmp_path):
     assert plant.configured and not plant.fetches and not plant.chat
     assert not _settings(tmp_path).log_source("plant").configured  # no folder named
     _plant_export(plant.path(settings))
-    sessions = P.sessions(P.load_index(settings, plant))
+    every = P.sessions(P.load_index(settings, plant))
+    # A run's jobs and network traffic are sessions of their own, so a plan can read them.
+    assert {s.id for s in every if s.who.startswith("plant-")} == {
+        "2-resumed-jobs",
+        "2-resumed-network",
+    }
+    sessions = [s for s in every if not s.who.startswith("plant-")]
     assert [s.id for s in sessions] == ["s1", "s2"]  # the split session is one
     s1 = sessions[0]
-    assert s1.title.startswith("agt-1 · ") and s1.title.endswith("· 4 records")
+    assert s1.title.startswith("s · transcript · ") and s1.title.endswith("· 4 records")
     assert "secret" not in s1.title
 
     sent = P.box_records([r for s in sessions for r in s.records])
@@ -495,14 +510,8 @@ def test_plant_export_is_sent_as_written_with_a_batch_per_file(tmp_path):
 
     first, resumed = plantlogs.timeline(plant.path(settings), s1.records)
     assert (first["run"], first["batch"], resumed["batch"]) == ("s/1-first", 0, 2)
-    lanes = {lane["name"]: lane for lane in resumed["lanes"]}
-    assert [lane["name"] for lane in resumed["lanes"]] == list(plantlogs.LANES)
-    assert lanes["Slurm jobs"]["count"] == "1" and lanes["GPU use"]["count"] == "1"
-    assert lanes["Model calls"]["count"] == "1" and lanes["Network"]["count"] == "0.0 MB"
-    assert len(lanes["Network"]["marks"]) == 1  # the row after the run is left out
-    job = lanes["Slurm jobs"]["marks"][0]
-    assert job == {"left": 16.667, "width": 50.0}
-    assert {lane["name"]: lane["count"] for lane in first["lanes"]}["Tool calls"] == "1"
+    assert len(resumed["lines"][0]["points"].split()) == plantlogs.CHART_BINS
+    assert {line["name"]: line["count"] for line in first["lines"]}["Tool calls"] == 1
 
 
 def test_plant_session_view_and_runs_show_metadata_only(tmp_path, monkeypatch):
@@ -511,14 +520,18 @@ def test_plant_session_view_and_runs_show_metadata_only(tmp_path, monkeypatch):
     settings = _plant_settings(tmp_path)
     _plant_export(settings.log_source("plant").path(settings))
     client = _client(monkeypatch, settings)
+    listing = client.get("/logs?logs=plant").text
+    assert (
+        "Plant Logs · " in listing and "records on disk" in listing and "a static copy" in listing
+    )
+    assert "secret" not in listing
     page = client.get("/logs?logs=plant&session=s1").text
-    assert "Plant Logs · 5 records on disk" in page and "a static copy" in page
     detail = page.split('class="logs-detail"')[1]
     assert "s/1-first · 2026-01-01 10:00:00 to 2026-01-01 10:10:00 UTC" in detail
-    assert detail.count('class="plant-run"') == 2 and "Slurm jobs" in detail
+    assert detail.count('class="plant-run"') == 2 and "plant-line" in detail
     assert "secret" not in page
     page = client.get("/runs?logs=plant").text
-    assert "4 records" in page and " req · " not in page and "secret" not in page
+    assert 'name="logs" value="plant"' in page and "secret" not in page
 
     # An agreement pinning the plant's agent and window covers both halves.
     plan = tmp_path / "plan"
@@ -717,14 +730,15 @@ def test_github_export_is_a_source_of_posts_grouped_by_thread_and_commit_day(tmp
     sessions = {s.id: s for s in P.sessions(index)}
     assert set(sessions) == {"aiab#7", "aiab · commits · 2026-11-01", "aiab · commits · 2026-11-02"}
     thread = sessions["aiab#7"]
-    assert thread.title == "Add GitHub Logs" and [m.who for m in thread.records] == [
+    assert thread.title == "aiab#7 · 3 posts" and [m.who for m in thread.records] == [
         "ada",
         "bob",
         "bob",
     ]
     assert thread.records[0].action == "opened pull request #7"
     commits = sessions["aiab · commits · 2026-11-01"]
-    assert commits.title == "Fix the index" and commits.records[0].action == "committed abc1234"
+    assert commits.title == "aiab · commits · 2026-11-01 · 1 post"
+    assert commits.records[0].action == "committed abc1234"
     assert P.load_full(settings, gh, thread.records[0]) is thread.records[0]
     assert P.raw_entry(settings, gh, thread.records[0]) is None
     records = P.to_box_records(thread.records)
@@ -739,19 +753,21 @@ def test_logs_and_runs_pages_show_github_threads_as_posts(tmp_path, monkeypatch)
     settings = _github_settings(tmp_path)
     _github_export(settings.log_source("github").path(settings))
     client = _client(monkeypatch, settings)
+    listing = client.get("/logs?logs=github").text
+    assert "GitHub Logs · 5 posts on disk" in listing and "a static copy" in listing
+    assert 'href="/logs?session=aiab%237&amp;logs=github&amp;' in listing
+    assert "<td>3 post</td>" in listing
     page = client.get("/logs?logs=github&session=aiab%237").text
-    assert "GitHub Logs · 5 posts on disk" in page and "a static copy" in page
-    assert 'href="/logs?session=aiab%237&amp;logs=github&amp;' in page
     detail = page.split('class="logs-detail"')[1]
-    assert "A new source." in detail and "looks fine" in detail and "Next day" not in detail
-    assert "aiab#7 · 3 posts" in detail and "opened pull request #7" in detail
-    assert "review: approved" in detail and 'href="https://github.com/x/aiab/pull/7"' in detail
+    # Metadata only: who, when, the kind of post and its length, never the text.
+    assert "A new source." not in detail and "looks fine" not in detail
+    assert "Add GitHub Logs" not in detail and "aiab#7 · 3 posts" in detail
+    assert "<td>ada</td>" in detail and "characters" in detail
     for proxy_only in ("raw JSON", "System prompt", "this reply"):
         assert proxy_only not in detail, proxy_only
-    assert "3 post" in page.split('class="logs-detail"')[0]
     assert client.get("/logs/raw/aiab:pull:1?logs=github").status_code == 404
     runs = client.get("/runs?logs=github").text
-    assert "Add GitHub Logs" in runs and "3 post · 2 records" in runs and "from GitHub Logs" in runs
+    assert 'name="logs" value="github"' in runs
 
 
 def test_github_source_opens_its_bundle_at_start(tmp_path, monkeypatch):
@@ -847,3 +863,53 @@ def test_github_fetch_reads_only_public_repositories(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "_gh", lambda path: {"private": True} if path == "repos/o/b" else [])
     with pytest.raises(G.FetchError, match="not public"):
         G.repo_rows(repos[0])
+
+
+def test_an_auditor_sees_only_the_slack_threads_they_wrote_in(tmp_path, monkeypatch):
+    """A Slack thread shows to an auditor when a message in it is theirs: by the email the
+    login carries (WorkOS), or by a name AIAB_LOG_OWNERS maps to them. The lab sees all."""
+    from dataclasses import replace
+
+    from server import app as web
+    from server.auth import Account
+
+    settings = _slack_settings(tmp_path)
+    _slack_export(settings.log_source("slack").path(settings))
+    assert (
+        len(_client(monkeypatch, settings).get("/logs/sessions.json?logs=slack").json()["sessions"])
+        == 3
+    )
+
+    client = _client(monkeypatch, settings)
+    bob = Account("bob", "auditor", "Bob", "unused", email="Bob@x.ai")
+    client.cookies.set(web.COOKIE, web.signer.issue(bob))
+    assert web.signer.read(web.signer.issue(bob))["email"] == "Bob@x.ai"
+    ids = [s["id"] for s in client.get("/logs/sessions.json?logs=slack").json()["sessions"]]
+    assert ids == ["#eng · 1700000000.1"]  # Ada's thread, which Bob answered in
+    page = client.get("/logs?logs=slack").text
+    assert "2 messages on disk, the threads you wrote in" in page and "next day" not in page
+
+    rob = Account("robert", "auditor", "Robert", "unused")  # no email, no matching name
+    client.cookies.set(web.COOKIE, web.signer.issue(rob))
+    assert client.get("/logs/sessions.json?logs=slack").json()["sessions"] == []
+    monkeypatch.setattr(web, "settings", replace(settings, log_owners={"robert": ("Cy",)}))
+    ids = [s["id"] for s in client.get("/logs/sessions.json?logs=slack").json()["sessions"]]
+    assert len(ids) == 1 and "1700000000.1" not in ids[0]  # Cy's day, by the mapped name
+
+
+def test_the_pages_offer_only_the_log_sources_named(monkeypatch):
+    """AIAB_LOG_SOURCES picks the sources in selector order; Dev, Slack and GitHub Logs are
+    off by default; unknown ids are ignored, and none known means every source."""
+    from server.config import load_settings, log_sources_from_env
+
+    env = {"AIAB_PROXY_KEY": "k", "AIAB_LOG_KEY": "p"}
+    ids = lambda sources: [s.id for s in sources]  # noqa: E731
+    assert ids(log_sources_from_env(env)) == ["prod", "dev", "slack", "github", "plant"]
+    assert ids(log_sources_from_env(env, "plant, prod,nope")) == ["prod", "plant"]
+    assert ids(log_sources_from_env(env, "nope")) == ["prod", "dev", "slack", "github", "plant"]
+    monkeypatch.delenv("AIAB_LOG_SOURCES", raising=False)
+    settings = load_settings()
+    assert ids(settings.log_sources) == ["prod", "plant"]
+    assert settings.log_source(None).id == "prod"  # the default, Dev Agent Logs, is not offered
+    monkeypatch.setenv("AIAB_LOG_SOURCES", "dev")
+    assert ids(load_settings().log_sources) == ["dev"]

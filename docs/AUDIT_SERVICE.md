@@ -12,7 +12,7 @@ The audit API is deployed at **https://aiab-signed-audit.lucid-computing.contain
 
 - [Deployment setup](../static/deploy/tinfoil/audit/README.md): container ID/resources, credential location, release publication/update procedure and shutdown behavior.
 - [Exact deployment pins](../static/deploy/tinfoil/audit/release.json): hostname, config repository, release digest and policy digest.
-- [Actual signed demo plan](../plan/demo-signed-plan.json).
+- Actual signed demo plan: `plan/demo-signed-plan.json`, removed from the tree in commit `0d844a1` and kept in git history.
 
 For reusable evaluation, offline verification, result-capacity calculation and release automation, see [AUDIT_OPERATIONS.md](AUDIT_OPERATIONS.md). Explore a recorded run in the [interactive visualization](https://aiab-signed-audit-run.surge.sh).
 

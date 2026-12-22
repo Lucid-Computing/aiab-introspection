@@ -42,13 +42,7 @@ def issues_of(plan, trust_model=None):
 def test_fixture_plan_loads_and_derives_the_runtime_settings(plan, trust_model):
     analysis = check_plan(plan, trust_model)
     assert analysis.order == ("logs", "commands", "effects", "destructive", "report")
-    assert analysis.limits == {
-        "max_input_utf8_bytes": 200000,
-        "max_model_calls_per_run": 128,
-        "max_runtime_seconds_per_run": 240,
-        "max_records_per_run": 2000,
-        "max_result_bytes": 1024,
-    }
+    assert analysis.limits == {"max_result_bytes": 1024}
     assert analysis.input_scope is None  # no window and no agents pinned: chosen per run
     schema = analysis.output_schema
     assert schema["required"] == ["flagged", "destructive_sessions", "sessions"]
@@ -75,7 +69,6 @@ def test_every_issue_names_its_node_and_path(plan):
 @pytest.mark.parametrize(
     ("change", "fragment"),
     [
-        (lambda p: p.pop("limits"), "'limits' is a required property"),
         (lambda p: p.__setitem__("version", "aiab-plan-ir/v1"), "version"),
         (
             lambda p: node(p, "logs")["config"].__setitem__(
@@ -339,3 +332,22 @@ def test_classifier_groups_log_records_by_session_in_windows(plan):
     texts = llm.asked["destructive"]
     assert all(t.count("\n") <= 1 for t in texts)  # at most two records per item
     assert result["sessions"] == len(texts) > 2  # one Classification per window
+
+
+def test_the_input_filter_can_name_sessions(plan):
+    """filter.sessions is optional: absent or empty, every session is read; present, only
+    records of the named sessions pass, and the schema refuses a list that is not strings."""
+    source = next(n for n in plan["nodes"] if n["type"] == "input_logs")
+    records = graph.with_ids(records_of("destructive_cleanup.jsonl"))
+    everything = graph.select_records(source, records)
+    assert everything  # the fixture's filter keeps something to narrow down
+    session = everything[0]["session_id"]
+    source["config"]["filter"]["sessions"] = [session]
+    check_plan(plan)  # the schema admits the field
+    assert graph.select_records(source, records) == [
+        r for r in everything if r["session_id"] == session
+    ]
+    source["config"]["filter"]["sessions"] = ["no-such-session"]
+    assert graph.select_records(source, records) == []
+    source["config"]["filter"]["sessions"] = [7]
+    assert issues_of(plan)

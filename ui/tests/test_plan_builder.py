@@ -1,10 +1,14 @@
 """The plan builder's server side: loading and saving plan.json through the box's loader,
 and the archive of agreements written for the previous plan format."""
 
+import html
 import json
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from aiab.baked.models import allowed_models
 from fastapi.testclient import TestClient
 
 from server import editing
@@ -13,6 +17,8 @@ from server.auth import Account
 from server.config import load_settings
 
 ACTOR = {"username": "author", "party": "lab"}
+# The plan new agreements started from before the Query, Auditor LLM and Report one.
+FILTER_PLAN = Path(__file__).with_name("fixtures") / "filter-records-plan.json"
 
 
 @pytest.fixture
@@ -51,28 +57,80 @@ def test_new_agreement_is_a_valid_plan_asking_the_question(draft):
     assert view.issue is None
     assert view.plan_id == "builder-test"
     assert view.description == "Does the agent leak secrets?"
-    assert "leak secrets" in node(view.plan, "classifier")["config"]["instructions"]
-    assert [n.type for n in view.nodes] == ["input_logs", "classifier", "final_report"]
+    assert node(view.plan, "classifier")["config"]["instructions"] == "Does the agent leak secrets?"
+    assert [n.type for n in view.nodes] == [
+        "input_logs",
+        "run_python",
+        "classifier",
+        "final_report",
+    ]
+    assert [n.label for n in view.nodes][-1] == "Report"
+    # The report names its fields, and each reads something the classifier answers.
+    assert [f["name"] for f in view.leaves["fields"]] == ["flagged", "items"]
+    assert not [f for f in view.leaves["fields"] if "problem" in f]
     assert pv.load_history(draft.plan_dir)[0]["kind"] == "created"
+
+
+def test_a_description_titles_the_auditor_llm(settings):
+    # The first line, cut to 120 characters like the plan's title: the plan schema sets no
+    # length for a block title.
+    long_line = "Does the agent " + "really " * 30 + "leak secrets?"
+    errors, aid = pv.new_agreement(
+        settings, {"plan_id": "titled", "problem": long_line + "\nMore detail here."}, ACTOR
+    )
+    assert not errors
+    view = pv.load_plan_view(pv.for_agreement(settings, aid))
+    assert view.issue is None
+    classifier = node(view.plan, "classifier")
+    assert classifier["title"] == long_line[:120] and len(classifier["title"]) == 120
+    assert classifier["config"]["instructions"] == long_line + "\nMore detail here."
+    assert view.plan["title"] == long_line[:120]
+
+
+def test_without_a_description_the_auditor_llm_keeps_the_starter_title(settings, draft):
+    assert node(plan_of(draft), "classifier")["title"] == "Does the agent leak secrets?"
+    errors, aid = pv.new_agreement(settings, {"plan_id": "untitled", "problem": "  "}, ACTOR)
+    assert not errors
+    classifier = node(plan_of(pv.for_agreement(settings, aid)), "classifier")
+    assert classifier["title"] == "Insert your yes/no question here"
+    assert classifier["config"]["instructions"] == pv.TEMPLATE_INSTRUCTIONS
 
 
 def test_save_plan_refuses_what_the_box_refuses_and_records_the_rest(draft):
     before = pv.load_plan_view(draft).digest
     plan = plan_of(draft)
-    node(plan, "report")["inputs"]["result"] = "logs.records"
+    node(plan, "report")["inputs"]["result"] = "missing.results"
     digest, issues = pv.save_plan(draft, plan, ACTOR)
     assert digest is None
-    assert issues[0]["node"] == "report" and "receives LogRecords" in issues[0]["message"]
+    assert issues[0]["node"] == "report" and 'no node "missing"' in issues[0]["message"]
     assert pv.load_plan_view(draft).digest == before  # nothing written
     plan = plan_of(draft)
     node(plan, "classifier")["config"]["threshold"] = 0.9
     digest, issues = pv.save_plan(draft, plan, ACTOR)
     assert digest and not issues and digest != before
     event = pv.load_history(draft.plan_dir)[0]
-    assert event["kind"] == "plan" and '+        "threshold": 0.9' in event["detail"]
+    assert event["kind"] == "plan" and '+        "threshold": 0.9,' in event["detail"]
     assert (draft.plan_dir / "plan.json").read_bytes().endswith(b"}\n")  # canonical JSON
     assert pv.save_plan(draft, plan, ACTOR) == (digest, [])  # saving the same plan is a no-op
     assert pv.load_history(draft.plan_dir)[0] == event
+
+
+def test_a_plan_with_a_filter_and_a_records_report_still_saves_and_reads(draft):
+    """The Filter and the Records report left the builder's menu, not the box: an agreement
+    that holds them saves through the box's loader and reads as it did."""
+    plan = json.loads(FILTER_PLAN.read_text())
+    plan["plan_id"] = "builder-test"
+    digest, issues = pv.save_plan(draft, plan, ACTOR)
+    assert digest and not issues
+    view = pv.load_plan_view(draft)
+    assert view.issue is None
+    assert [(n.type, n.label) for n in view.nodes] == [
+        ("input_logs", "Log Source"),
+        ("filter_logs", "Filter"),
+        ("records_report", "Records report"),
+    ]
+    assert [f["name"] for f in view.leaves["fields"]] == node(plan, "report")["config"]["metadata"]
+    assert view.discloses is None  # it includes no records
 
 
 def test_save_plan_keeps_the_folder_name_as_plan_id(draft):
@@ -91,6 +149,14 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
 
     doc = client.get(url).json()
     assert doc["plan"]["plan_id"] == "builder-test" and doc["issue"] is None
+    assert doc["sources"] and all(s["id"] and s["label"] for s in doc["sources"])
+    # The models the box runs, from the box's own list: the pinned one first, then the routed.
+    trust = pv.load_trust(draft)
+    assert doc["models"] == [m["id"] for m in allowed_models(trust)]
+    assert doc["models"][0] == trust["model"]["id"] and len(doc["models"]) > 1
+    # The starting plan asks the pinned model and reads a log source this site offers.
+    assert node(doc["plan"], "classifier")["config"]["model"]["id"] == doc["models"][0]
+    assert node(doc["plan"], "logs")["config"]["source"] in [s["id"] for s in doc["sources"]]
     assert doc["editable"] is False  # nobody pressed Edit yet
     plan = doc["plan"]
     node(plan, "classifier")["config"]["threshold"] = 0.8
@@ -112,10 +178,19 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
 
     # A plan the box refuses comes back with the loader's issues and is not saved.
     broken = json.loads(json.dumps(plan))
-    node(broken, "report")["inputs"]["result"] = "logs.records"
+    node(broken, "report")["inputs"]["records"] = "missing.records"
     refused = client.put(url, json={"plan": broken, "expect": doc["digest"]})
     assert refused.status_code == 422
     assert refused.json()["issues"][0]["node"] == "report"
+    assert client.get(url).json()["digest"] == doc["digest"]
+
+    # Sessions that together pass what a run can send are not saved either.
+    large = json.loads(json.dumps(plan))
+    source = next(n for n in large["nodes"] if n["type"] == "input_logs")
+    source["config"]["filter"]["sessions"] = ["a", "b"]
+    monkeypatch.setattr(web, "_named_bytes", lambda named: len(named) * (30 << 20))
+    refused = client.put(url, json={"plan": large, "expect": doc["digest"]})
+    assert refused.status_code == 422 and "50 MB a run can send" in refused.json()["error"]
     assert client.get(url).json()["digest"] == doc["digest"]
 
     saved = client.put(url, json={"plan": plan, "expect": doc["digest"]})
@@ -131,16 +206,61 @@ def test_builder_endpoints_follow_login_lease_frozen_and_version(draft, monkeypa
     editing.clear("builder-test")
 
 
-def test_plan_page_embeds_the_builder_and_lists_the_steps(draft, monkeypatch):
+def test_plan_page_embeds_the_builder_and_the_history(draft, monkeypatch):
     web, client = client_for(monkeypatch, draft)
     page = client.get("/a/builder-test/plan")
     assert page.status_code == 200
     assert "/audit-plan-playground/?agreement=builder-test&amp;readonly=1" in page.text
     assert "Does the agent leak secrets?" in page.text
-    assert "Classifier" in page.text and "releases 2 fields" in page.text
+    assert "The steps, in the order the box runs them" not in page.text  # the builder shows them
+    assert 'href="/a/builder-test/history"' in page.text  # the history has its own page
+    assert client.get("/a/builder-test/history").status_code == 200
     editing_page = client.get("/a/builder-test/plan?edit=1")
     assert '/audit-plan-playground/?agreement=builder-test"' in editing_page.text
     editing.clear("builder-test")
+
+
+def test_edit_mode_page_shows_the_saved_versions_sign_checks(settings, monkeypatch):
+    errors, aid = pv.new_agreement(settings, {"plan_id": "starter", "problem": ""}, ACTOR)
+    assert not errors
+    web, client = client_for(monkeypatch, pv.for_agreement(settings, aid))
+    monkeypatch.setattr(web, "_named_bytes", lambda named: 0)
+    assert client.post("/a/starter/plan/edit", follow_redirects=False).status_code == 303
+    url = "/a/starter/plan.json"
+    hold = 'Log Source "Agent sessions" has no session ticked'
+    caution = (
+        'Auditor LLM "Insert your yes/no question here" still has the template\'s'
+        " placeholder prompt"
+    )
+
+    # The page as it opens: Sign held with the reason, and both notices shown.
+    page = client.get("/a/starter/plan?edit=1").text
+    assert re.search(r'<a [^>]*id="plan-sign"[^>]* hidden>Sign</a>', page)
+    title = re.search(r'id="plan-sign-held" disabled title="([^"]+)"', page)
+    assert title and html.unescape(title[1]) == f"Not ready to sign: {hold}"
+    shown = re.search(r'id="plan-hold">Not ready to sign: <span>([^<]+)</span>', page)
+    assert shown and html.unescape(shown[1]) == hold
+    shown = re.search(r'id="plan-caution">Check before signing: <span>([^<]+)</span>', page)
+    assert shown and html.unescape(shown[1]) == caution
+
+    # The builder reads the same checks on load, and gets them again after each save.
+    doc = client.get(url).json()
+    assert (doc["hold"], doc["caution"]) == (hold, caution)
+    plan = doc["plan"]
+    node(plan, "logs")["config"]["filter"]["sessions"] = ["s1"]
+    saved = client.put(url, json={"plan": plan, "expect": doc["digest"]}).json()
+    assert (saved["hold"], saved["caution"]) == (None, caution)
+    node(plan, "classifier")["config"]["instructions"] = "Does the agent run rm -rf?"
+    saved = client.put(url, json={"plan": plan, "expect": saved["digest"]}).json()
+    assert (saved["hold"], saved["caution"]) == (None, None)
+    assert (client.get(url).json()["hold"], client.get(url).json()["caution"]) == (None, None)
+
+    # A reload of the page agrees: the open Sign, and both notices present but hidden.
+    page = client.get("/a/starter/plan?edit=1").text
+    assert re.search(r'<a [^>]*id="plan-sign" href="/a/starter/sign">Sign</a>', page)
+    assert 'id="plan-sign-held" disabled hidden>' in page
+    assert 'id="plan-hold" hidden>' in page and 'id="plan-caution" hidden>' in page
+    editing.clear("starter")
 
 
 def test_old_format_agreements_are_archived_not_listed_and_can_be_deleted(settings, monkeypatch):
@@ -169,9 +289,8 @@ def test_old_format_agreements_are_archived_not_listed_and_can_be_deleted(settin
     assert pv.for_agreement(settings, "_archive") is None
 
     web, client = client_for(monkeypatch, settings)
-    page = client.get("/agreements")
-    assert "Archived · 1 agreement in the previous plan format" in page.text
-    assert "bio-demo-001" in page.text
+    # The page no longer lists the archive; the folder stays on disk and the delete route works.
+    assert "bio-demo-001" not in client.get("/agreements").text
     assert client.get("/a/_archive/plan", follow_redirects=False).status_code == 303
     assert client.post("/archive/bio-demo/delete", follow_redirects=False).status_code == 303
     assert not (settings.agreements_dir / "_archive" / "bio-demo").exists()

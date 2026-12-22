@@ -3,7 +3,7 @@
 The public-channel export (one JSON lines file per channel) is internal company content,
 and the repository is public, so it is committed encrypted: ``ui/data/slack-export.enc``
 is a tar of the ``*.jsonl`` files, zstd-compressed, sealed with AES-256-GCM under a key
-that lives only in the servers' environment (AIAB_SLACK_EXPORT_KEY) and in 1Password. At
+held only in the servers' environment (AIAB_SLACK_EXPORT_KEY) and a password manager. At
 start the server opens the bundle into AIAB_LOGS_DIR/slack and the Logs page reads that
 folder like any static copy. Nothing is fetched or updated later: a new scrape is a new
 bundle, packed and committed by hand.

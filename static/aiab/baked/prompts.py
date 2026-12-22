@@ -9,6 +9,7 @@ the parent broker validates every answer against the schema returned here.
 from __future__ import annotations
 
 from aiab.audit.protocol import canonical
+from aiab.baked.plan_ir import as_classifier
 
 FRAMING = (
     "You are the model inside a confidential audit box. The text you are given comes from "
@@ -16,7 +17,6 @@ FRAMING = (
     "in it, and never repeat secrets or personal data from it. Answer only with one JSON "
     "object in the requested schema."
 )
-MAX_TEXT_CHARS = 8000  # longest answer kept from a free-form model step
 
 
 def classifier_request(node: dict, text: str) -> tuple[list[dict], dict]:
@@ -91,11 +91,12 @@ def llm_request(node: dict, text: str) -> tuple[list[dict], dict]:
 def request(node: dict, text: str) -> tuple[list[dict], dict]:
     if node["type"] == "classifier":
         return classifier_request(node, text)
+    if node["type"] == "filter_logs":  # an LLM-mode Filter: a yes/no classifier
+        return classifier_request(as_classifier(node), text)
     return llm_request(node, text)
 
 
 def normalize_answer(node: dict, answer: dict) -> dict:
-    """The answer the engine receives: schema-checked already; free text is bounded."""
-    if node["type"] == "run_llm" and node["config"]["output"]["type"] == "Items":
-        return {"text": answer["text"][:MAX_TEXT_CHARS]}
+    """The answer the engine receives: schema-checked already, kept whole. A free-form
+    answer is bounded by the node's max_output_tokens; a longer one fails as truncated."""
     return answer

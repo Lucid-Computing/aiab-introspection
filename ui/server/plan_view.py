@@ -28,8 +28,10 @@ from aiab.baked.bundle import (
     restrictions,
     write_certificate,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.plan_ir import PLAN_VERSION, PlanError, output_port
 
+from server import released
 from server.config import Settings
 
 PARTIES: tuple[str, ...] = ("lab", "auditor")
@@ -38,20 +40,32 @@ ARCHIVE_DIR = "_archive"  # agreements in the previous plan format, kept read-on
 # Where the box's loader error codes point. One code at a time: the loader stops at the
 # first problem, exactly as the box does at boot.
 ISSUE_WHERE = {
-    "invalid_bundle": "plan.json is missing, a symlink or larger than 256 KiB",
+    "invalid_bundle": "plan.json is missing or a symlink",
     "invalid_json": "plan.json is not valid JSON",
     "invalid_plan": "the plan graph (the builder lists the problems)",
     "invalid_trust_roots": "the trust file",
-    "invalid_scope": "the Input Logs scope: the window ends before it starts",
-    "invalid_output_schema": "the Final Report fields",
+    "invalid_scope": "the Log Source scope: the window ends before it starts",
+    "invalid_output_schema": "the report's fields",
     "invalid_signature": "a signature file",
 }
 NODE_LABELS = {
-    "input_logs": "Input Logs",
-    "classifier": "Classifier",
+    "input_logs": "Log Source",
+    "filter_logs": "Filter",
+    "combine_logs": "AND / OR",
+    # One block to a person, in two modes (ui/playground/src/plan/ops.ts, LlmMode).
+    "classifier": "Auditor LLM",
     "run_python": "Run Python",
-    "run_llm": "Run LLM",
-    "final_report": "Final Report",
+    "run_llm": "Auditor LLM",
+    "final_report": "Report",
+    "records_report": "Records report",
+}
+RECORD_FIELD_NAMES = {
+    "id": "record id",
+    "session_id": "session id",
+    "agent_id": "agent id",
+    "kind": "kind",
+    "ts": "time",
+    "content": "text",
 }
 
 
@@ -91,6 +105,88 @@ class PlanView:
     def signed_by_both(self) -> bool:
         return all(s["status"] == "ok" for s in self.signatures.values())
 
+    @property
+    def discloses(self) -> str | None:
+        return discloses_records(self.plan)
+
+    @property
+    def hold(self) -> str | None:
+        """Why this site does not sign this version though the box would accept it."""
+        return sign_hold(self.plan)
+
+    @property
+    def caution(self) -> str | None:
+        """What to check before signing; signing stays open."""
+        return sign_caution(self.plan)
+
+    @property
+    def leaves(self) -> dict | None:
+        """What leaves the box, for the plan and Sign pages (server/released.py)."""
+        return released.for_page(self.plan)
+
+
+# The Auditor LLM's prompt in a new agreement made without a description (template/plan.json;
+# the builder's lint.ts holds the same text).
+TEMPLATE_INSTRUCTIONS = "TODO: the behaviour this audit looks for, as a yes/no question"
+
+
+def _nodes(plan: Any) -> list[dict[str, Any]]:
+    nodes = plan.get("nodes") if isinstance(plan, dict) else None
+    return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+
+
+def sign_hold(plan: Any) -> str | None:
+    """Why signing is held back, or None. A run from this site sends only the sessions the
+    Log Source names, and starts no run when it names none (runs.plan_sessions), so a plan
+    that names none could never run. It is held back before anyone signs it."""
+    source = next((n for n in _nodes(plan) if n.get("type") == "input_logs"), None)
+    if source is None:
+        return None  # the box rejects a plan without one; that verdict is shown instead
+    config = source.get("config")
+    flt = config.get("filter") if isinstance(config, dict) else None
+    if isinstance(flt, dict) and flt.get("sessions"):
+        return None
+    return f'Log Source "{source.get("title") or source.get("id")}" has no session ticked'
+
+
+def sign_caution(plan: Any) -> str | None:
+    """A warning for the plan and Sign pages when an Auditor LLM still has the template's
+    placeholder prompt. Signing stays open: the parties may mean to sign it as it is."""
+    for n in _nodes(plan):
+        config = n.get("config")
+        if n.get("type") != "classifier" or not isinstance(config, dict):
+            continue
+        if str(config.get("instructions") or "").strip() == TEMPLATE_INSTRUCTIONS:
+            return (
+                f'Auditor LLM "{n.get("title") or n.get("id")}" still has the template\'s'
+                " placeholder prompt"
+            )
+    return None
+
+
+def discloses_records(plan: Any) -> str | None:
+    """One line for the plan and Sign pages when the plan's Report includes records, the
+    one setting that lets log content leave the box. None otherwise."""
+    nodes = plan.get("nodes") if isinstance(plan, dict) else None
+    for n in nodes if isinstance(nodes, list) else ():
+        cfg = n.get("config") if isinstance(n, dict) else None
+        if n.get("type") != "records_report" or not isinstance(cfg, dict):
+            continue
+        settings = cfg.get("records")
+        if not cfg.get("include_records") or not isinstance(settings, dict):
+            continue
+        fields = [
+            f"text (first {settings.get('max_content_chars')} characters)"
+            if f == "content"
+            else RECORD_FIELD_NAMES.get(f, str(f))
+            for f in settings.get("fields") or ()
+        ]
+        return (
+            f"This plan discloses records: up to {settings.get('max_records')} per run, "
+            f"with {', '.join(fields)}."
+        )
+    return None
+
 
 def load_trust(settings: Settings) -> dict[str, Any]:
     """The keys and pins signatures are checked against: production's trust file as GitHub
@@ -104,6 +200,12 @@ def load_trust(settings: Settings) -> dict[str, Any]:
         if trust is not None:
             return trust
     return decode(settings.trust_file.read_bytes())
+
+
+def model_ids(trust: dict[str, Any]) -> list[str]:
+    """The models a plan may name, as the box's own code lists them for this trust file
+    (aiab.baked.models): the pinned model first. Empty for a trust file that pins none."""
+    return [m["id"] for m in allowed_models(trust)] if trust.get("model") else []
 
 
 def agreement_state(
@@ -140,13 +242,22 @@ def node_views(plan: Any) -> tuple[NodeView, ...]:
         if kind == "final_report":
             fields = (n.get("config") or {}).get("fields") or []
             output = f"releases {len(fields)} field{'s' if len(fields) != 1 else ''}"
+        elif kind == "records_report":
+            cfg = n.get("config") or {}
+            output = "releases metadata"
+            if cfg.get("include_records") and isinstance(cfg.get("records"), dict):
+                output += f" and up to {cfg['records'].get('max_records')} records"
         else:
             output = f"{port[0]} · {port[1]}" if port else "?"
+        label = NODE_LABELS.get(kind, kind)
+        if kind == "combine_logs":
+            op = (n.get("config") or {}).get("op")
+            label = op.upper() if op in ("and", "or") else label
         out.append(
             NodeView(
                 id=n["id"],
                 type=kind,
-                label=NODE_LABELS.get(kind, kind),
+                label=label,
                 title=str(n.get("title") or n["id"]),
                 inputs=tuple(f"{k} ← {v}" for k, v in inputs.items()),
                 output=output,
@@ -204,13 +315,17 @@ def load_plan_view(settings: Settings) -> PlanView:
     ) < len(PARTIES):
         for entry in signatures.values():
             entry["status"], entry["detail"] = "invalid", "the same signing key for both parties"
-    # With a lab key on the server, the lab signature is the server's own and never
-    # freezes the plan: the server signs the next version again. Only the auditor's does.
-    auto = lab_auto_key(settings) is not None
-    signatures["lab"]["auto"] = auto and signatures["lab"]["status"] == "ok"
-    frozen = any(
-        s["status"] == "ok" and not (auto and role == "lab") for role, s in signatures.items()
+    # "auto": the lab signature was made with the server's own lab key (Sign on the lab card). It
+    # freezes the plan like any other signature; only the wording differs.
+    server_lab = server_public_key(settings, "lab")
+    lab = signatures["lab"]
+    lab["auto"] = bool(
+        server_lab
+        and lab["status"] == "ok"
+        and key_bytes(lab.get("signing_key") or "") == key_bytes(server_lab)
     )
+    lab["pressed_by"] = _lab_sign_presser(plan_dir, plan_digest) if lab["auto"] else None
+    frozen = any(s["status"] == "ok" for s in signatures.values())
     stale = [r for r, s in signatures.items() if s["status"] == "invalid"]
     state, badge = agreement_state(signatures, frozen, issue)
     where = ISSUE_WHERE.get(issue, issue) if issue else None
@@ -365,7 +480,6 @@ def save_plan(
     if before != raw:
         path.write_bytes(raw)
         record_change(settings, actor, "plan", "plan", _short_diff(pretty(before), pretty(raw)))
-    ensure_lab_signature(settings, actor)
     return file_digest({PLAN_FILE: raw}), []
 
 
@@ -412,7 +526,14 @@ def write_signature(
             "no certificate: paste the JSON line your root made for this signing key"
             " (sign_digest.py certify)"
         )
-    plan_digest = file_digest(bundle_files(settings.plan_dir))
+    files = bundle_files(settings.plan_dir)
+    try:
+        hold = sign_hold(decode(files[PLAN_FILE]))
+    except (AuditError, KeyError):
+        hold = None  # a plan that does not decode fails the box's own checks
+    if hold:
+        return "invalid", f"not ready to sign: {hold}"
+    plan_digest = file_digest(files)
     trust = load_trust(settings)
     try:
         signing_key = certified_key(parsed, role, trust)
@@ -488,20 +609,25 @@ def delete_signatures(settings: Settings, actor: dict[str, str] | None = None) -
     return removed
 
 
-AUTO_SIGNER = {"party": "lab", "username": "server"}  # the change log's name for auto-signing
+SERVER_SIGNER = {"party": "lab", "username": "server"}  # the change log's name for its Sign
 
-# Prototype shortcut: the server may hold the lab's certified signing key and sign every
-# version as the lab (AIAB_LAB_KEY), and the auditor's root and certify each auditor's
-# browser key (AIAB_AUDITOR_ROOT_KEY). Whoever controls the server can then sign as both
+# Prototype shortcut: the server may hold each party's root and certify the key each
+# member's browser makes (AIAB_LAB_ROOT_KEY, AIAB_AUDITOR_ROOT_KEY), and a lab signing key
+# of its own (AIAB_LAB_KEY) that signs a version as the lab when someone who is not a lab
+# member presses Sign on the lab card. Whoever controls the server can then sign as both
 # parties. THREAT_MODEL.md, "Prototype shortcut", lists what changes for the real version.
 SERVER_KEY_ENV = {"lab": ("AIAB_LAB_KEY", "AIAB_LAB_CERTIFICATE")}
-ROOT_KEY_ENV = {"auditor": "AIAB_AUDITOR_ROOT_KEY"}
+ROOT_KEY_ENV = {"lab": "AIAB_LAB_ROOT_KEY", "auditor": "AIAB_AUDITOR_ROOT_KEY"}
 
 
 def _server_secrets(settings: Settings, party: str) -> tuple[str | None, str | None]:
     if party == "lab":
         return settings.lab_signing_key, settings.lab_signing_certificate
     return None, None
+
+
+def _root_secret(settings: Settings, party: str) -> str | None:
+    return {"lab": settings.lab_root_key, "auditor": settings.auditor_root_key}.get(party)
 
 
 def server_key(settings: Settings, party: str) -> Any | None:
@@ -518,8 +644,12 @@ def server_public_key(settings: Settings, party: str) -> str | None:
 
 
 def server_certificate(settings: Settings, party: str) -> dict[str, Any] | None:
-    """The certificate the party's root gave the server's signing key, or None when unset
-    or not JSON."""
+    """The certificate the party's root gave the server's signing key: made here when the
+    server holds that trusted root, otherwise read from the variable (None when unset or
+    not JSON)."""
+    public = server_public_key(settings, party)
+    if public is not None and server_certifies(settings, party):
+        return make_certificate(issuer_root(settings, party), party, public)
     _, text = _server_secrets(settings, party)
     if not text:
         return None
@@ -537,6 +667,8 @@ def server_problem(settings: Settings, party: str) -> str | None:
     public = server_public_key(settings, party)
     if public is None:
         return f"{key_env} is not a base64 Ed25519 private key"
+    if _root_secret(settings, party) and not server_certifies(settings, party):
+        return issuer_problem(settings, party)
     certificate = server_certificate(settings, party)
     if certificate is None:
         return f"{cert_env} is not set, or is not the JSON line sign_digest.py certify printed"
@@ -552,29 +684,6 @@ def server_problem(settings: Settings, party: str) -> str | None:
 def server_signs(settings: Settings, party: str) -> bool:
     """The server holds a working signing key for `party`."""
     return server_key(settings, party) is not None and server_problem(settings, party) is None
-
-
-def _server_signature_current(settings: Settings, party: str, plan_digest: str) -> bool:
-    """The stored signature is the server's, for this version, under the current root."""
-    target = settings.plan_dir / "signatures" / f"{party}.sig"
-    if not target.is_file():
-        return False
-    try:
-        stored, _ = read_certificate(target.with_suffix(".cert"))
-        # The stored certificate must be the current root's, for this key: after a root
-        # rotation the signature is re-made with the new certificate.
-        public = server_public_key(settings, party)
-        if stored is None or certified_key(stored, party, load_trust(settings)) != public:
-            raise AuditError("invalid_certificate")
-        verify_signature(
-            public,
-            target.read_text(encoding="utf-8").strip(),
-            "plan-bundle",
-            {"plan_digest": plan_digest},
-        )
-        return True
-    except (AuditError, ValueError, KeyError):
-        return False
 
 
 def _write_server_signature(settings: Settings, party: str, plan_digest: str) -> None:
@@ -601,13 +710,13 @@ def _private_key(raw: str | None) -> Any | None:
 
 def issuer_root(settings: Settings, party: str) -> Any | None:
     """The party's root private key, when this server holds it to certify browser keys."""
-    return _private_key(settings.auditor_root_key if party == "auditor" else None)
+    return _private_key(_root_secret(settings, party))
 
 
 def issuer_problem(settings: Settings, party: str) -> str | None:
     """Why the server cannot certify keys for `party`: a malformed root, or not the root
     production trusts. None when it can, or when it holds no root for the party."""
-    raw = settings.auditor_root_key if party == "auditor" else None
+    raw = _root_secret(settings, party)
     if not raw:
         return None
     root = issuer_root(settings, party)
@@ -679,41 +788,52 @@ def issue_certificate(
     return "ok", certificate
 
 
-# The lab's key signs by itself; these names are the lab's view of the functions above.
-def lab_auto_key(settings: Settings) -> Any | None:
-    return server_key(settings, "lab")
+def _lab_sign_presser(plan_dir: Path, plan_digest: str) -> str | None:
+    """Who pressed Sign on the lab card for this version, from the change log lab_sign
+    wrote. None when the log has no such line (a signature made before it was recorded)."""
+    marker = f"signed version {plan_digest[7:19]} with the server's lab key; Sign pressed by "
+    for entry in load_history(plan_dir):
+        detail = str(entry.get("detail", ""))
+        if entry.get("where") == "signature: lab" and detail.startswith(marker):
+            return detail[len(marker) :].split(";", 1)[0] or None
+    return None
 
 
-def lab_auto_public_key(settings: Settings) -> str | None:
-    return server_public_key(settings, "lab")
-
-
-def lab_auto_certificate(settings: Settings) -> dict[str, Any] | None:
-    return server_certificate(settings, "lab")
-
-
-def lab_auto_problem(settings: Settings) -> str | None:
-    return server_problem(settings, "lab")
-
-
-def ensure_lab_signature(settings: Settings, actor: dict[str, str] | None = None) -> bool:
-    """Sign the current version as the lab with the server's key, unless there is no key, it
-    is not the trusted one, or a valid lab signature is already there. True when it signed."""
+def lab_sign(
+    settings: Settings, actor: dict[str, str], shown_digest: str | None = None
+) -> tuple[str, str]:
+    """Sign on the lab card (prototype): sign the current version as the lab with the
+    server's certified lab key, for whoever pressed the button, auditor included. Returns
+    ("ok", digest) or ("error", why). Refuses when the server holds no working lab key, the
+    box would reject the plan, the plan changed since `shown_digest` was shown, or a valid
+    lab signature is already there."""
     if not server_signs(settings, "lab"):
-        return False
-    plan_digest = file_digest(bundle_files(settings.plan_dir))
-    if _server_signature_current(settings, "lab", plan_digest):
-        return False
-    _write_server_signature(settings, "lab", plan_digest)
-    who = f" after a change by {actor['username']}" if actor and actor.get("username") else ""
+        return "error", server_problem(settings, "lab") or "this server holds no lab key"
+    try:
+        view = load_plan_view(settings)
+    except Exception as exc:  # noqa: BLE001 - a plan that does not load is not signed
+        return "error", f"the plan does not load ({type(exc).__name__})"
+    if view.issue:
+        return "error", f"the box would reject this plan ({view.issue})"
+    if view.hold:
+        return "error", f"not ready to sign: {view.hold}"
+    if shown_digest is not None and shown_digest != view.digest:
+        return "error", "the plan changed since this page was loaded; check it and sign again"
+    # A signature under a rotated root no longer verifies, so it is not "ok" and is re-made.
+    if view.signatures["lab"]["status"] == "ok":
+        return "error", "the lab has already signed this version"
+    _write_server_signature(settings, "lab", view.digest)
+    who = actor.get("username") or "someone"
+    authorized = settings.lab_signer_authorized_by or "nobody named"
     record_change(
         settings,
-        AUTO_SIGNER,
+        SERVER_SIGNER,
         "signature",
         "signature: lab",
-        f"signed version {plan_digest[7:19]} automatically with the server's lab key{who}",
+        f"signed version {view.digest[7:19]} with the server's lab key; Sign pressed by {who};"
+        f" authorized by {authorized}",
     )
-    return True
+    return "ok", view.digest
 
 
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"  # no leading _ or .: those folders are ours
@@ -834,6 +954,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": view.public_keys,
                     "error": None,
                     "issue": view.issue,
+                    "hold": view.hold,
                 }
             )
         except Exception as exc:  # noqa: BLE001 - one broken folder must not hide the others
@@ -849,6 +970,7 @@ def list_agreements(settings: Settings) -> list[dict[str, Any]]:
                     "public_keys": {},
                     "error": str(exc),
                     "issue": None,
+                    "hold": None,
                 }
             )
     return rows
@@ -872,13 +994,21 @@ def taken_names(settings: Settings) -> list[str]:
 def new_agreement(
     settings: Settings, form: dict[str, str], actor: dict[str, str]
 ) -> tuple[list[str], str | None]:
-    """Create agreements/<name>/ from the minimal template.
+    """Create agreements/<name>/ from the minimal template, or as a copy of another
+    agreement's plan (``source=copy``, ``copy_from=<id>``: the plan only, no signatures,
+    no history).
 
-    The question becomes the plan's description and the classifier's instructions.
-    Returns (errors, agreement id).
+    The description is optional. From the template, a description given becomes the plan's
+    description and the Auditor LLM's question, and its first line the Auditor LLM's title;
+    without one the baseline plan is kept as it is. A copy keeps the plan as it was, with the
+    new name. Returns (errors, id).
     """
     errors: list[str] = []
     plan_id = form.get("plan_id", "").strip()
+    copying = form.get("source") == "copy"
+    origin = for_agreement(settings, form.get("copy_from", "").strip()) if copying else None
+    if copying and origin is None:
+        errors.append("copy from: pick an existing agreement")
     if not re.fullmatch(ID_PATTERN, plan_id):
         errors.append(
             "name: letters, digits, _ and - only, up to 128 characters,"
@@ -887,8 +1017,8 @@ def new_agreement(
     elif (settings.agreements_dir / plan_id).exists():
         errors.append(f"name: an agreement called {plan_id} already exists")
     problem = form.get("problem", "").strip().replace("\r\n", "\n")
-    if not 1 <= len(problem) <= 16384:
-        errors.append("question: required, up to 16384 characters")
+    if len(problem) > 16384:
+        errors.append("description: up to 16384 characters")
     if errors:
         return errors, None
 
@@ -896,20 +1026,27 @@ def new_agreement(
     _copy_folder(Path(__file__).with_name("template"), target)
     shutil.rmtree(target / "signatures", ignore_errors=True)
     path = target / PLAN_FILE
+    if origin is not None:
+        shutil.copyfile(origin.plan_dir / PLAN_FILE, path)
     plan = decode(path.read_bytes())
     plan["plan_id"] = plan_id
     plan["description"] = problem
-    plan["title"] = problem.splitlines()[0][:120]
-    for node in plan["nodes"]:
-        if node["type"] == "classifier":
-            node["config"]["instructions"] = problem + "\n"
+    plan["title"] = problem.splitlines()[0][:120] if problem else plan_id
+    if origin is None and problem:
+        for node in plan["nodes"]:
+            if node["type"] == "classifier":
+                node["config"]["instructions"] = problem
+                # The plan schema sets no length for a block title; 120 as for the plan's.
+                node["title"] = problem.splitlines()[0][:120]
     path.write_bytes(canonical(plan) + b"\n")
     history = target / HISTORY_FILE
     if history.is_file():
         history.unlink()  # a new agreement starts its own trail
     created = for_agreement(settings, plan_id) or settings
-    record_change(created, actor, "created", "agreement", "created from the template")
-    ensure_lab_signature(created, actor)
+    what = (
+        f"copied from {origin.plan_dir.name}" if origin is not None else "created from the template"
+    )
+    record_change(created, actor, "created", "agreement", what)
     return [], plan_id
 
 
@@ -927,7 +1064,7 @@ SSH_ED25519_HEADER = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 
 def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     """The 44-character base64 form of an Ed25519 public key (what trust.json holds), from
-    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as 1Password and
+    either that form or an OpenSSH line, "ssh-ed25519 AAAA... comment", as password managers and
     ssh-keygen print it. Returns (key, None) or (None, why it is neither). The trust file
     itself is never written by the UI: a key changes through a pull request."""
     import base64
@@ -955,7 +1092,7 @@ def normalize_public_key(text: str) -> tuple[str | None, str | None]:
     except Exception:  # noqa: BLE001 - any decoding or key error means "not a key"
         return None, (
             "that is not an Ed25519 public key: expected the 44-character line ending in =,"
-            " or the ssh-ed25519 line from 1Password"
+            " or the ssh-ed25519 line from your password manager"
         )
     return base64.b64encode(raw).decode(), None
 

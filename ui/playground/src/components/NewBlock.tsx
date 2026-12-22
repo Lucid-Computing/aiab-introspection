@@ -1,13 +1,53 @@
 import { useReactFlow } from "@xyflow/react";
-import { type Dispatch, useEffect, useRef, useState } from "react";
+import type { Dispatch } from "react";
 import { READONLY } from "../agreement";
 import { NODE_H, NODE_W } from "../plan/layout";
-import { addNode } from "../plan/ops";
-import { NODE_TYPES, type Plan } from "../plan/types";
+import { addCombine, addNode, cannotAdd } from "../plan/ops";
+import { addQuery } from "../plan/query";
+import type { Plan } from "../plan/types";
 import type { Action, State } from "../state/store";
-import { NODE_META } from "./nodeMeta";
+import { BLOCK_META, type BlockKind } from "./nodeMeta";
 
-/** The "New block" button on the diagram: a menu of the block kinds; a click adds one near the centre. */
+/** dataTransfer type for a block kind dragged from the rail onto the diagram. */
+export const BLOCK_DRAG = "application/x-aiab-block";
+
+/**
+ * The kinds on the rail, in the order a plan usually runs them. "classifier" is the Auditor
+ * LLM entry: it adds the block in label mode, and the block's settings switch it to a free
+ * prompt (a run_llm node).
+ */
+export const MAIN: BlockKind[] = ["input_logs", "query", "classifier", "and", "or", "final_report"];
+
+/**
+ * Kinds a person may still add but the rail does not show first. Empty: Filter, Code and the
+ * Records report left the rail (a plan that holds one still loads and edits as before).
+ */
+export const DEPRECATED: BlockKind[] = [];
+
+/** Every kind a person adds by hand: the diagram accepts a drop of any of these. */
+export const OFFERED: BlockKind[] = [...MAIN, ...DEPRECATED];
+
+/** Add a block of `type` centred on `at` (flow coordinates), moved down until it overlaps no other block. */
+export function placeBlock(
+  plan: Plan,
+  layout: State["layout"],
+  dispatch: Dispatch<Action>,
+  type: BlockKind,
+  at: { x: number; y: number },
+) {
+  const { plan: next, id } =
+    type === "query"
+      ? addQuery(plan)
+      : type === "and" || type === "or"
+        ? addCombine(plan, type)
+        : addNode(plan, type);
+  const p = { x: at.x - NODE_W / 2, y: at.y - NODE_H / 2 };
+  const taken = Object.values(layout);
+  while (taken.some((q) => Math.abs(q.x - p.x) < NODE_W && Math.abs(q.y - p.y) < NODE_H)) p.y += NODE_H + 30;
+  dispatch({ type: "setPlan", plan: next, layout: { ...layout, [id]: p }, select: id });
+}
+
+/** The block rail on the diagram: one button per kind. Click adds one near the centre; drag places it. */
 export default function NewBlock({
   plan,
   layout,
@@ -18,52 +58,38 @@ export default function NewBlock({
   dispatch: Dispatch<Action>;
 }) {
   const flow = useReactFlow();
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-
   if (READONLY) return null;
 
-  const add = (type: (typeof NODE_TYPES)[number]) => {
-    const { plan: next, id } = addNode(plan, type);
-    const el = root.current?.parentElement?.getBoundingClientRect();
-    const c = el ? flow.screenToFlowPosition({ x: el.left + el.width / 2, y: el.top + el.height / 2 }) : { x: 0, y: 0 };
-    const p = { x: c.x - NODE_W / 2, y: c.y - NODE_H / 2 };
-    const taken = Object.values(layout);
-    while (taken.some((q) => Math.abs(q.x - p.x) < NODE_W && Math.abs(q.y - p.y) < NODE_H)) p.y += NODE_H + 30;
-    dispatch({ type: "setPlan", plan: next, layout: { ...layout, [id]: p }, select: id });
-    setOpen(false);
+  const addAtCentre = (type: BlockKind, el: HTMLElement) => {
+    const r = el.closest(".canvas")?.getBoundingClientRect();
+    const c = r ? flow.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 };
+    placeBlock(plan, layout, dispatch, type, c);
+  };
+
+  const item = (t: BlockKind) => {
+    const blocked = cannotAdd(plan, t);
+    return (
+      <button
+        key={t}
+        className="newblock-item"
+        title={blocked ?? "Click to add, or drag onto the diagram"}
+        aria-label={`Add ${BLOCK_META[t].label}`}
+        aria-disabled={blocked !== null}
+        draggable={blocked === null}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(BLOCK_DRAG, t);
+          e.dataTransfer.effectAllowed = "copy";
+        }}
+        onClick={(e) => blocked === null && addAtCentre(t, e.currentTarget)}
+      >
+        <span className={`sym sym--${t}`} /> {BLOCK_META[t].label}
+      </button>
+    );
   };
 
   return (
-    <div className="newblock" ref={root}>
-      <button className="btn btn--primary btn--sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        + New block
-      </button>
-      {open && (
-        <div className="newblock-menu" role="menu">
-          {NODE_TYPES.map((t) => (
-            <button key={t} role="menuitem" className={`pal pal--${t}`} title={NODE_META[t].blurb} onClick={() => add(t)}>
-              <span className="pn-glyph">{NODE_META[t].glyph}</span> {NODE_META[t].label}
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="newblock" role="toolbar" aria-label="Add a block">
+      {OFFERED.map(item)}
     </div>
   );
 }
