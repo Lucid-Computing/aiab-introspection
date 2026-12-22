@@ -567,6 +567,7 @@ def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_pat
     sign = page.index('<a class="btn btn--primary" id="plan-sign" href="/a/bio/sign">Sign</a>')
     assert save < sign
     assert 'id="plan-save-note" role="status"' in page
+    assert '<p class="plan-digest" id="plan-digest">sha256:' in page  # plan.js follows saves
     assert client.get("/assets/plan.js").status_code == 200
 
 

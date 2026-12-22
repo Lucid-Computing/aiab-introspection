@@ -34,6 +34,23 @@ const checksOf = (body: { hold?: unknown; caution?: unknown }): SignChecks => ({
   hold: typeof body.hold === "string" && body.hold ? body.hold : null,
   caution: typeof body.caution === "string" && body.caution ? body.caution : null,
 });
+/** What the builder tells the plan page around it (ui/assets/plan.js) whenever it changes. */
+export interface PageState {
+  dirty: boolean;
+  canSave: boolean;
+  note: string | null;
+  bad: boolean;
+}
+/**
+ * The aiab-plan message for the plan page. digest, hold and caution describe the saved
+ * version, so they are absent until the plan has loaded and change on each save, not on each
+ * edit.
+ */
+export const pageMessage = (state: PageState, saved: { digest: string; checks: SignChecks | null }) => ({
+  type: "aiab-plan" as const,
+  ...state,
+  ...(saved.checks && saved.digest ? { digest: saved.digest, ...saved.checks } : {}),
+});
 export interface ServerIssue {
   message: string;
   node?: string | null;

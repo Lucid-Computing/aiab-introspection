@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AGREEMENT, loadAgreement, READONLY, saveAgreement, type ServerIssue, type SignChecks } from "./agreement";
+import { AGREEMENT, loadAgreement, pageMessage, READONLY, saveAgreement, type ServerIssue, type SignChecks } from "./agreement";
 import Canvas from "./components/Canvas";
 import CodePane from "./components/CodePane";
 import { Select } from "./components/fields";
@@ -212,12 +212,11 @@ export default function App() {
   const noteBad = Boolean(server.error) || (dirty && nErr > 0);
   useEffect(() => {
     if (!AGREEMENT || !EMBEDDED) return;
-    // hold and caution describe the saved version, so the page's Sign follows saves, not edits.
     window.parent.postMessage(
-      { type: "aiab-plan", dirty, canSave, note: saveNote, bad: noteBad, ...server.checks },
+      pageMessage({ dirty, canSave, note: saveNote, bad: noteBad }, server),
       window.location.origin,
     );
-  }, [dirty, canSave, saveNote, noteBad, server.checks]);
+  }, [dirty, canSave, saveNote, noteBad, server.digest, server.checks]);
 
   return (
     <ReactFlowProvider>
