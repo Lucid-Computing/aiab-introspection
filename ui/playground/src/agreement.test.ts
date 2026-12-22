@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { saveAgreement } from "./agreement";
+import { pageMessage, saveAgreement } from "./agreement";
 import { samplePlan } from "./plan/samples";
 
 const answer = (status: number, body: unknown) => async () => ({
@@ -41,5 +41,26 @@ describe("the sign checks a save brings back for the plan page", () => {
     vi.stubGlobal("fetch", answer(409, { error: "Someone else saved first." }));
     const r = await saveAgreement("a1", samplePlan("deployed"), "sha256:old");
     expect(r).toEqual({ ok: false, message: "Someone else saved first.", issues: [] });
+  });
+});
+
+describe("the message the builder sends the plan page", () => {
+  const state = { dirty: false, canSave: false, note: "saved · 0123456789ab…", bad: false };
+
+  it("carries the saved version's digest with its sign checks", () => {
+    const checks = { hold: null, caution: "check the prompt" };
+    expect(pageMessage(state, { digest: "sha256:new", checks })).toEqual({
+      type: "aiab-plan",
+      ...state,
+      digest: "sha256:new",
+      hold: null,
+      caution: "check the prompt",
+    });
+  });
+
+  it("carries no digest or checks before the plan has loaded", () => {
+    const m = pageMessage({ ...state, note: "loading…" }, { digest: "", checks: null });
+    expect(m).toEqual({ type: "aiab-plan", ...state, note: "loading…" });
+    expect("digest" in m || "hold" in m || "caution" in m).toBe(false);
   });
 });

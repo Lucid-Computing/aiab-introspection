@@ -7,7 +7,7 @@
 {% if snapshot %}<p class="crumb"><a href="/runs/{{ snapshot.id }}" class="link">← Run {{ snapshot.id }}</a></p>
 {% else %}<p class="crumb"><a href="/agreements" class="link">← Agreements</a></p>{% endif %}
 <h1 style="margin: 0">{% if view %}{{ view.plan_id }}{% else %}Plan{% endif %}</h1>
-{% if view %}<p class="plan-digest">{{ view.digest }}</p>{% endif %}
+{% if view %}<p class="plan-digest"{% if edit %} id="plan-digest"{% endif %}>{{ view.digest }}</p>{% endif %}
 {% if error %}<p class="form-message error">{{ error }}</p>{% endif %}
 {% if view %}
 {% if view.description %}<p class="lead">{{ view.description }}</p>{% endif %}
@@ -34,8 +34,8 @@
   {% elif view.issue %}
   <button class="btn btn--ghost" disabled title="The box would reject this plan: {{ view.issue }}">Sign</button>
   {% elif edit %}
-  {# Save tells the builder frame to save (plan.js); the page's digest can be stale, so the Sign screen re-reads it.
-     plan.js shows one of the two Signs after each save. #}
+  {# Save tells the builder frame to save (plan.js). After each save plan.js shows the saved digest and one of the
+     two Signs. The Sign link carries no digest: the Sign screen reads the saved version itself. #}
   <button class="btn btn--primary" id="plan-save" disabled>Save</button><span class="text-muted" id="plan-save-note" role="status"></span>
   <a class="btn btn--primary" id="plan-sign" href="{{ base }}/sign"{% if view.hold %} hidden{% endif %}>Sign</a>
   <button class="btn btn--ghost" id="plan-sign-held" disabled{% if view.hold %} title="Not ready to sign: {{ view.hold }}"{% else %} hidden{% endif %}>Sign</button>

@@ -1,16 +1,18 @@
 // The plan page while editing (plan.html): its Save button drives the builder frame, and
 // leaving with unsaved changes asks first.
-// The frame posts {type: "aiab-plan", dirty, canSave, note, bad, hold, caution} whenever that
-// changes; the page posts {type: "aiab-plan-save"} back when Save is clicked. hold and caution
-// are the server's sign checks for the saved version (plan_view.sign_hold, sign_caution): a
-// string or null, absent until the frame has loaded the plan. The page's Sign and its two
-// notices follow them, so they change on each save, not on each edit. A link or form on this page
+// The frame posts {type: "aiab-plan", dirty, canSave, note, bad, digest, hold, caution} whenever
+// that changes; the page posts {type: "aiab-plan-save"} back when Save is clicked. digest is the
+// saved version's digest; hold and caution are the server's sign checks for it
+// (plan_view.sign_hold, sign_caution): a string or null. All three are absent until the frame
+// has loaded the plan. The digest under the name, the page's Sign and its two notices follow
+// them, so they change on each save, not on each edit. A link or form on this page
 // opens the site's confirm dialog while changes are unsaved; closing the tab or typing another
 // address gets the browser's own prompt, which a page cannot replace.
 (function () {
   var frame = document.getElementById("builder");
   var button = document.getElementById("plan-save");
   var note = document.getElementById("plan-save-note");
+  var digest = document.getElementById("plan-digest");
   var sign = document.getElementById("plan-sign");
   var held = document.getElementById("plan-sign-held");
   var holdNote = document.getElementById("plan-hold");
@@ -30,6 +32,7 @@
       note.textContent = m.note || "";
       note.classList.toggle("bad", Boolean(m.bad));
     }
+    if (digest && m.digest) digest.textContent = String(m.digest);
     if ("hold" in m) {
       var hold = m.hold ? String(m.hold) : "";
       if (sign) sign.hidden = Boolean(hold);
