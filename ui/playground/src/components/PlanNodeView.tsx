@@ -37,7 +37,7 @@ function PlanNodeView({ id, data, selected }: NodeProps<FlowNode>) {
       };
     }),
     // Code and LLM blocks may read several blocks, so they keep a spare port to drop a new
-    // connection on. A Query format block reads one: once connected it shows one port.
+    // connection on. A Query block reads one: once connected it shows one port.
     ...(rule.kind === "dynamic" && !(isQuery(n) && inputs.length > 0)
       ? [{ id: NEW_INPUT, bad: false, title: "Drop a connection here to add an input" }]
       : []),

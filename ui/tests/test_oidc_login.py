@@ -360,3 +360,147 @@ def test_bootstrap_adds_new_accounts_and_keeps_existing_passwords(tmp_path, monk
     assert auth.authenticate(path, "lab@lab.com", "kept-1") is not None  # not overwritten
     assert auth.authenticate(path, "auditor@auditor.com", "auditor123").party == "auditor"
     assert "skipping x" in capsys.readouterr().err
+
+
+# UI_LAB_EMAILS and UI_AUDITOR_EMAILS: a service's own list of who the provider may sign in.
+
+LISTED = {"teddy@lucid.example": "auditor", "noor@partner.example": "lab"}
+
+
+def callback(client, okta, **claims):
+    """One sign-in with these ID token claims (None leaves a claim out): the response."""
+    okta.claims = claims
+    q = start(client, okta)
+    return client.get("/login/callback", params={"code": "good-code", "state": q["state"]})
+
+
+def test_a_listed_verified_email_gets_its_lists_party_and_admins_json_is_not_read(
+    okta, client, monkeypatch
+):
+    monkeypatch.setattr(web.oidc, "allowed", LISTED)
+    # teddy is the lab in admins.json; this service's list says auditor, and the list decides.
+    teddy = callback(client, okta, email_verified=True)
+    assert teddy.status_code == 303
+    assert web.signer.read(teddy.cookies[web.COOKIE])["party"] == "auditor"
+    # Case and spaces around the address do not matter.
+    noor = callback(
+        client, okta, email=" Noor@Partner.Example ", preferred_username=None, email_verified=True
+    )
+    assert web.signer.read(noor.cookies[web.COOKIE]) == {
+        "username": "noor",
+        "party": "lab",
+        "display_name": "Teddy Lab",
+        "email": "noor@partner.example",
+    }
+
+
+def test_an_unlisted_email_is_refused_on_the_login_page_with_no_cookie(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", LISTED)
+    response = callback(
+        client,
+        okta,
+        email="stranger@lucid.example",
+        preferred_username="stranger@lucid.example",
+        email_verified=True,
+    )
+    assert response.status_code == 200 and web.COOKIE not in response.cookies
+    assert "stranger@lucid.example is signed in but not on this UI" in response.text
+    # An empty list is still a list: nobody gets in.
+    monkeypatch.setattr(web.oidc, "allowed", {})
+    response = callback(client, okta, email_verified=True)
+    assert response.status_code == 200 and web.COOKIE not in response.cookies
+
+
+def test_with_no_auditor_list_any_other_verified_email_is_the_auditor(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", {"noor@partner.example": "lab", "*": "auditor"})
+    sam = callback(
+        client, okta, email="sam@else.example", preferred_username=None, email_verified=True
+    )
+    assert web.signer.read(sam.cookies[web.COOKIE])["party"] == "auditor"
+    assert web.signer.read(sam.cookies[web.COOKIE])["username"] == "sam"
+    # The lab stays the lab; teddy, in admins.json, is not the lab here.
+    noor = callback(client, okta, email="noor@partner.example", email_verified=True)
+    assert web.signer.read(noor.cookies[web.COOKIE])["party"] == "lab"
+    teddy = callback(client, okta, email_verified=True)
+    assert web.signer.read(teddy.cookies[web.COOKIE])["party"] == "auditor"
+    # Unverified is still refused.
+    response = callback(client, okta, email="sam@else.example", email_verified=False)
+    assert web.COOKIE not in response.cookies and "is verified" in response.text
+    # Another address with a listed person's user name would share their sessions: refused.
+    response = callback(client, okta, email="noor@evil.example", email_verified=True)
+    assert web.COOKIE not in response.cookies
+    assert "already has the user name" in response.text and "noor@evil.example" in response.text
+
+
+@pytest.mark.parametrize("verified", [None, False, "true", 1])
+def test_a_listed_email_the_provider_has_not_verified_is_refused(
+    okta, client, monkeypatch, verified
+):
+    monkeypatch.setattr(web.oidc, "allowed", LISTED)
+    response = callback(client, okta, email_verified=verified)
+    assert response.status_code == 200 and web.COOKIE not in response.cookies
+    assert "does not say teddy@lucid.example is verified" in response.text
+
+
+def test_only_the_email_claim_counts_against_the_list(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", LISTED)
+    # A listed address in preferred_username does not admit another email.
+    response = callback(
+        client,
+        okta,
+        preferred_username="teddy@lucid.example",
+        email="mallory@evil.example",
+        email_verified=True,
+    )
+    assert web.COOKIE not in response.cookies and "mallory@evil.example" in response.text
+    # No email claim at all: preferred_username and sub do not stand in for it.
+    response = callback(
+        client, okta, email=None, preferred_username="teddy@lucid.example", email_verified=True
+    )
+    assert web.COOKIE not in response.cookies and "sent no email" in response.text
+    # The username comes from the email too: it decides whose sessions an auditor sees.
+    response = callback(client, okta, preferred_username="someone-else", email_verified=True)
+    assert web.signer.read(response.cookies[web.COOKIE])["username"] == "teddy"
+
+
+def test_the_group_is_still_required_with_a_list(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", LISTED)
+    response = callback(client, okta, groups=["Everyone"], email_verified=True)
+    assert response.status_code == 200 and web.COOKIE not in response.cookies
+    assert "not in the aiab group" in response.text
+
+
+def test_a_local_account_signs_in_whatever_the_list_says(okta, client, monkeypatch):
+    monkeypatch.setattr(web.oidc, "allowed", {})  # the list covers the provider only
+    good = client.post("/login", data={"username": "demo", "password": "demo-pass-1234"})
+    assert good.status_code == 303
+    assert web.signer.read(good.cookies[web.COOKIE])["party"] == "auditor"
+
+
+def test_the_lists_come_from_the_environment():
+    from server.config import signin_emails_from_env as lists
+
+    assert lists({}) is None  # unset: anyone the provider signs in, as before
+    assert lists({"UI_LAB_EMAILS": "", "UI_AUDITOR_EMAILS": ""}) == {}  # both empty: nobody
+    assert lists({"UI_AUDITOR_EMAILS": " , "}) == {}
+    # No auditor list: every other verified email is the auditor.
+    assert lists({"UI_LAB_EMAILS": "Noor@Partner.example"}) == {
+        "noor@partner.example": "lab",
+        "*": "auditor",
+    }
+    assert lists({"UI_LAB_EMAILS": ""}) == {"*": "auditor"}
+    assert lists(
+        {
+            "UI_LAB_EMAILS": "Noor@Partner.example, noor@partner.example",
+            "UI_AUDITOR_EMAILS": "a@b.c",
+        }
+    ) == {"noor@partner.example": "lab", "a@b.c": "auditor"}
+    for bad in (
+        {"UI_LAB_EMAILS": "noor"},  # not an address
+        {"UI_LAB_EMAILS": "@partner.example"},  # a domain is not an address
+        {"UI_AUDITOR_EMAILS": "Noor <noor@partner.example>"},
+        {"UI_LAB_EMAILS": "a@b.c", "UI_AUDITOR_EMAILS": "A@b.c"},  # on both lists
+        {"UI_LAB_EMAILS": "sam@one.example", "UI_AUDITOR_EMAILS": "sam@two.example"},  # one name
+    ):
+        with pytest.raises(ValueError):
+            lists(bad)

@@ -26,6 +26,7 @@ from aiab.audit.protocol import (
     DATE,
     ID,
     KEY,
+    SENDER,
     AuditError,
     canonical,
     closed,
@@ -34,6 +35,7 @@ from aiab.audit.protocol import (
     validate,
     verify_signature,
 )
+from aiab.baked.models import allowed_models
 from aiab.baked.output import check_schema
 from aiab.baked.plan_ir import LIMITS, PLAN_VERSION, PYTHON_MODULES, Analysis, check_plan
 
@@ -45,7 +47,7 @@ SCOPE = closed(
         "window_end": DATE,
         "agents": {
             "type": "array",
-            "items": ID,
+            "items": SENDER,
             "minItems": 1,
             "uniqueItems": True,
         },
@@ -185,7 +187,7 @@ def check_bundle(files: dict[str, bytes], trust: dict) -> Bundle:
     raw = decode(files[PLAN_FILE])
     if len({trust[k] for k in ("lab_key", "auditor_key", "logger_key")}) != 3:
         raise AuditError("invalid_trust_roots")
-    analysis = check_plan(raw, trust["model"])  # PlanError, code invalid_plan
+    analysis = check_plan(raw, allowed_models(trust))  # PlanError, code invalid_plan
     scope = analysis.input_scope
     if scope and datetime.fromisoformat(scope["window_start"]) >= datetime.fromisoformat(
         scope["window_end"]
@@ -263,7 +265,7 @@ def restrictions(trust):
         "plan_format": PLAN_VERSION,
         "python_imports": list(PYTHON_MODULES),
         "hardware": {"tee": "Tinfoil confidential VM", "gpu": "separately attested inference"},
-        "models": [trust["model"]],
+        "models": allowed_models(trust),
         "limits": LIMITS,
         "input_serialization_version": "aiab-records/v1",
         "output_schema_subset": "bounded-json/v1",

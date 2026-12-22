@@ -1,11 +1,25 @@
-import { type Dispatch, useEffect, useState } from "react";
+import { type Dispatch, useEffect, useMemo, useState } from "react";
 import { AGREEMENT } from "../agreement";
-import { connect, DEFAULT_INCLUDED, deleteNodes, disconnect, renameInput, renameOutput, updateNode } from "../plan/ops";
+import {
+  connect,
+  DEFAULT_INCLUDED,
+  deleteNodes,
+  disconnect,
+  type LlmMode,
+  llmMode,
+  narrowing,
+  renameInput,
+  renameOutput,
+  setLlmMode,
+  updateNode,
+} from "../plan/ops";
 import { accepts, INPUT_RULES, inputType, outputPort } from "../plan/ports";
 import { CLASSIFICATION_PATHS, classifierLabels, fieldPath, reportSource } from "../plan/report";
-import { blockPython, narrowing, planPython } from "../plan/python";
+import { nodeToJson } from "../plan/json";
+import { promptPreview, unsentInputs } from "../plan/prompt";
 import { isQuery, parseQuery, type Query, queryCode } from "../plan/query";
 import { type Ticked, allTicked, fits, pageCount, pageOf, sizeText, toggleMany, toggleOne, total } from "../plan/sessionPick";
+import { pathMeaning, released } from "../plan/released";
 import { describeNode } from "../plan/shape";
 import { outputSpec } from "../plan/spec";
 import {
@@ -14,6 +28,7 @@ import {
   type FieldType,
   type FinalReport,
   type InputLogs,
+  isReport,
   type Issue,
   MAX_CONTENT_CHARS,
   MAX_INCLUDED,
@@ -32,8 +47,9 @@ import {
   type RunPython,
 } from "../plan/types";
 import { wouldCycle } from "../plan/validate";
+import { keptSessions, refreshSessions, type SessionList } from "../sessions";
 import type { Action } from "../state/store";
-import { CommitInput, Field, LinesInput, NumberInput, PythonEditor, Select } from "./fields";
+import { CommitInput, Field, LinesInput, ModelField, NumberInput, PythonEditor, Select } from "./fields";
 import { CombineForm, FilterForm, PortPicker } from "./FilterForms";
 import { BLOCK_META, kindOf, SOURCE_OPTIONS, sourceLabel } from "./nodeMeta";
 import { TypeBadge } from "./PlanNodeView";
@@ -57,6 +73,7 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
       ? dispatch({ type: "setPlan", plan: r.plan, select })
       : dispatch({ type: "toast", text: r.message, kind: "error" });
   const query = parseQuery(node);
+  const mode = llmMode(node);
   const kind = kindOf(node);
   const meta = BLOCK_META[kind];
   const own = issues.filter((i) => i.nodeId === node.id);
@@ -87,6 +104,29 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
           onChange={(e) => set({ ...node, title: e.target.value || undefined })}
         />
       </Field>
+      {mode && (
+        <Field
+          label="Answer"
+          hint={
+            mode === "label"
+              ? "The auditor LLM answers each item with one of the labels below and a score. A Report can count these."
+              : "Your own prompt and the output you declare. A Report cannot count these answers; it can release the fields of a Value."
+          }
+        >
+          <Select
+            value={mode}
+            onChange={(e) => {
+              const to = e.target.value as LlmMode;
+              // Coming back to a mode brings back what the block held in it.
+              lastInMode.set(`${node.id} ${mode}`, node);
+              op(setLlmMode(plan, node.id, to, lastInMode.get(`${node.id} ${to}`)));
+            }}
+          >
+            <option value="label">a label and a score for each item</option>
+            <option value="free">free prompt</option>
+          </Select>
+        </Field>
+      )}
       <InputsEditor plan={plan} node={node} op={op} />
 
       {node.type === "input_logs" && <InputLogsForm node={node} set={set} />}
@@ -103,13 +143,24 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
       {node.type === "final_report" && <ReportForm plan={plan} node={node} set={set} />}
       {node.type === "records_report" && <RecordsReportForm plan={plan} node={node} set={set} op={op} />}
 
-      <IoLine plan={plan} node={node} side="out" />
+      {isReport(node) ? <LeavesBox plan={plan} /> : <IoLine plan={plan} node={node} side="out" />}
+      <PromptFold plan={plan} node={node} />
+      {query && node.type === "run_python" && (
+        <details className="f">
+          <summary className="f-label">Python the box runs</summary>
+          <span className="f-hint">
+            The builder writes this text from the two settings above, and the box runs it as it stands.
+          </span>
+          <pre className="insp-py">{node.config.code}</pre>
+        </details>
+      )}
       <details className="f">
-        <summary className="f-label">Python</summary>
+        <summary className="f-label">In the plan file</summary>
         <span className="f-hint">
-          This block as the Python file the box runs. Read only for now: change the settings above and it follows.
+          This block as plan.json holds it, the file both parties sign and the box reads. It shows every setting,
+          also those with no control above.
         </span>
-        <pre className="insp-py">{blockPython(plan, node)}</pre>
+        <pre className="insp-py">{nodeToJson(node)}</pre>
       </details>
       <div className="insp-foot">
         <button
@@ -124,6 +175,53 @@ export default function Inspector({ plan, selected, issues, dispatch, onClose }:
 }
 
 type Op = (r: { ok: true; plan: Plan } | { ok: false; message: string }, select?: string) => void;
+
+/** An Auditor LLM block as it last stood in each mode, while the page is open ("<id> <mode>"). */
+const lastInMode = new Map<string, PlanNode>();
+
+/**
+ * What the box sends the auditor LLM for a block that asks it: the two messages, as the
+ * box builds them from the block's settings (plan/prompt.ts, held to the box's own code by
+ * fixtures/prompts.json).
+ */
+function PromptFold({ plan, node }: { plan: Plan; node: PlanNode }) {
+  const v = promptPreview(plan, node);
+  if (!v) return null;
+  const unsent = node.type === "run_llm" ? unsentInputs(node) : [];
+  return (
+    <details className="f">
+      <summary className="f-label">What the auditor LLM is sent</summary>
+      <span className="f-hint">
+        The box builds these two messages from the settings above. <span className="insp-fill">Marked words</span>{" "}
+        stand for a text it fills in at run time.
+      </span>
+      <span className="f-hint">System message</span>
+      <pre className="insp-py insp-py--wrap">{v.system}</pre>
+      <span className="f-hint">User message</span>
+      <pre className="insp-py insp-py--wrap">
+        {v.user.split(/⟨([^⟩]*)⟩/).map((part, k) =>
+          k % 2 ? (
+            <span key={k} className="insp-fill">
+              {part}
+            </span>
+          ) : (
+            part
+          ),
+        )}
+      </pre>
+      {unsent.length > 0 && (
+        <span className="f-hint danger">
+          Not sent: {unsent.join(", ")}. The box sends an input only where the user prompt names it, as{" "}
+          <span className="mono">{`{{${unsent[0]}}}`}</span>.
+        </span>
+      )}
+      <span className="f-hint">{v.calls}</span>
+      <span className="f-hint">
+        The box accepts only this answer: <span className="mono">{v.answer}</span>
+      </span>
+    </details>
+  );
+}
 
 /** What comes into the block (top of the pane) or what goes out (bottom), as a short list. */
 function IoLine({ plan, node, side }: { plan: Plan; node: PlanNode; side: "in" | "out" }) {
@@ -172,7 +270,60 @@ function IoLine({ plan, node, side }: { plan: Plan; node: PlanNode; side: "in" |
       ) : (
         <span className="is-unbound">no fields declared yet</span>
       )}
-      {node.type === "classifier" && <span>A report can read count, any and proportion per label.</span>}
+      {node.type === "classifier" && (
+        <span>A report can read count and max_score over all items, and count, proportion and any per label.</span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What leaves the box, at the bottom of a report's pane: each field of the result with its
+ * type, what it means and an example value, then the result as the JSON the signed report
+ * carries. It follows the plan as it changes.
+ */
+function LeavesBox({ plan }: { plan: Plan }) {
+  const r = released(plan);
+  if (!r) return null;
+  const cell = (x: unknown) => (x !== null && typeof x === "object" ? "below" : JSON.stringify(x));
+  return (
+    <div className="insp-io">
+      <span className="insp-io-k">What leaves the box</span>
+      {r.fields.length ? (
+        <table className="insp-spec leaves">
+          <thead>
+            <tr>
+              <th>field</th>
+              <th>type</th>
+              <th>meaning</th>
+              <th>example</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.fields.map((f) => (
+              <tr key={f.name}>
+                <td className="mono">{f.name}</td>
+                <td className="mono">{f.type}</td>
+                <td className={f.problem ? "danger" : undefined}>{f.problem ?? f.meaning}</td>
+                <td className="mono">{f.problem ? "" : cell(f.example)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <span className="is-unbound">nothing yet: the report has no fields</span>
+      )}
+      {r.notes.map((n) => (
+        <span key={n} className="leaves-note">
+          {n}
+        </span>
+      ))}
+      {r.fields.length > 0 && (
+        <>
+          <span className="leaves-note">The result in the signed report, with example values:</span>
+          <pre className="insp-py">{JSON.stringify(r.example, null, 2)}</pre>
+        </>
+      )}
     </div>
   );
 }
@@ -222,11 +373,6 @@ function PlanPanel({
           onChange={(e) => setMeta({ description: e.target.value || undefined })}
         />
       </Field>
-      <details className="f">
-        <summary className="f-label">Python</summary>
-        <span className="f-hint">The wrapper: which block feeds which, in the order the box runs them. Read only for now.</span>
-        <pre className="insp-py">{planPython(plan)}</pre>
-      </details>
       <div className="f-label">Issues</div>
       {issues.length === 0 ? (
         <p className="ok-line">No issues.</p>
@@ -249,7 +395,7 @@ function PlanPanel({
   );
 }
 
-/** Run Python and Run LLM name their inputs (the names are the arguments); other blocks are wired on the diagram. */
+/** Code and a free-prompt Auditor LLM name their inputs (the names are the arguments); other blocks are wired on the diagram. */
 function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }) {
   const rule = INPUT_RULES[node.type];
   if (rule.kind !== "dynamic") return null;
@@ -261,7 +407,7 @@ function InputsEditor({ plan, node, op }: { plan: Plan; node: PlanNode; op: Op }
     );
   const label = (id: string) => plan.nodes.find((n) => n.id === id)?.title || id;
   const names = Object.keys(node.inputs);
-  // A Query format block reads one block; Code and LLM blocks may read several, each
+  // A Query block reads one block; Code and free-prompt Auditor LLM blocks may read several, each
   // under the name their code or prompt uses.
   const single = isQuery(node);
   const named = !single && names.length > 0;
@@ -322,7 +468,10 @@ function InputLogsForm({ node, set }: { node: InputLogs; set: (n: PlanNode) => v
   const narrowed = narrowing(node);
   return (
     <>
-      <Field label="Log source" hint="The logs this agreement may read. A run takes its records from here.">
+      <Field
+        label="Log source"
+        hint="This site takes a run's records from here, from the sessions ticked below. The box does not read this name: it keeps the records of the sessions the plan names."
+      >
         <Select value={c.source} onChange={(e) => cfg({ source: e.target.value })}>
           {!SOURCE_OPTIONS.some((o) => o.id === c.source) && <option value={c.source}>{c.source} (not a log source)</option>}
           {SOURCE_OPTIONS.map((o) => (
@@ -360,7 +509,7 @@ function InputLogsForm({ node, set }: { node: InputLogs; set: (n: PlanNode) => v
   );
 }
 
-/** A Query format block: its two settings rewrite the block's code. */
+/** A Query block: its two settings rewrite the block's code. */
 function QueryForm({ node, query, set }: { node: RunPython; query: Query; set: (n: PlanNode) => void }) {
   const put = (patch: Partial<Query>) =>
     set({ ...node, config: { ...node.config, code: queryCode({ ...query, ...patch }) } });
@@ -374,24 +523,21 @@ function QueryForm({ node, query, set }: { node: RunPython; query: Query; set: (
             <option value="record">record</option>
           </Select>
         </label>
-        <label className="f-hint">
-          records per question
-          <NumberInput value={query.window} min={1} onChange={(window) => put({ window })} />
-        </label>
+        {query.per === "session" && (
+          <label className="f-hint">
+            records per question
+            <NumberInput value={query.window} min={1} onChange={(window) => put({ window })} />
+          </label>
+        )}
       </div>
+      <span className="f-hint">
+        {query.per === "session"
+          ? "A session with more records is cut into several items."
+          : "Each record is one item."}{" "}
+        A text too long for the model is asked in pieces and still counts as one item.
+      </span>
     </div>
   );
-}
-
-interface SessionRow {
-  id: string;
-  title: string;
-  who: string;
-  started: string;
-  /** null for a part of a plant's run on its hub: its records are fetched by a run. */
-  records: number | null;
-  /** What a run sends for it, in bytes; for a part on the hub, its size there. */
-  bytes: number;
 }
 
 /**
@@ -411,32 +557,37 @@ function SessionPicker({
   onChange: (sessions: string[]) => void;
 }) {
   // Every log source's sessions, so a session ticked in one source stays in Selected
-  // (with its title) after the pane moves to another source.
-  const [bySource, setBySource] = useState<Record<string, SessionRow[]> | null>(null);
+  // (with its title) after the pane moves to another source. The lists fetched last time
+  // show at once; fresh ones are fetched behind them and replace them only if they differ.
+  const [lists, setLists] = useState<Record<string, SessionList> | null>(() => {
+    const known = SOURCE_OPTIONS.map((o) => [o.id, keptSessions(o.id)] as const);
+    return known.every(([, list]) => list) ? (Object.fromEntries(known) as Record<string, SessionList>) : null;
+  });
   const [q, setQ] = useState("");
-  // The most a run can send, in bytes, as the server says; null when it sets no limit.
-  const [limit, setLimit] = useState<number | null>(null);
   // How many sessions the last Select all or Select this page left out for their size.
   const [left, setLeft] = useState(0);
   const [page, setPage] = useState(0);
   useEffect(() => {
     let live = true;
     if (!AGREEMENT) return;
-    Promise.all(
-      SOURCE_OPTIONS.map((o) =>
-        fetch(`/logs/sessions.json?logs=${encodeURIComponent(o.id)}`, { credentials: "same-origin" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((body) => {
-            if (live && body && typeof body.limit === "number") setLimit(body.limit);
-            return [o.id, body && body.source === o.id ? (body.sessions as SessionRow[]) : []] as const;
-          })
-          .catch(() => [o.id, [] as SessionRow[]] as const),
-      ),
-    ).then((pairs) => live && setBySource(Object.fromEntries(pairs)));
+    Promise.all(SOURCE_OPTIONS.map(async (o) => [o.id, await refreshSessions(o.id)] as const)).then((pairs) => {
+      if (!live) return;
+      setLists((shown) =>
+        shown && pairs.length === Object.keys(shown).length && pairs.every(([id, list]) => shown[id] === list)
+          ? shown
+          : Object.fromEntries(pairs),
+      );
+    });
     return () => {
       live = false;
     };
   }, []);
+  const bySource = useMemo(
+    () => (lists ? Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, list.sessions])) : null),
+    [lists],
+  );
+  // The most a run can send, in bytes, as the server says; null when it sets no limit.
+  const limit = Object.values(lists ?? {}).reduce<number | null>((n, list) => list.limit ?? n, null);
   useEffect(() => setLeft(0), [source]);
   useEffect(() => setPage(0), [source, q]);
   const rows = bySource ? (bySource[source] ?? []) : null;
@@ -576,7 +727,7 @@ function ClassifierForm({
 }: {
   node: Classifier;
   set: (n: PlanNode) => void;
-  /** The input is already Items (a Query format block or another Items output): group_by and window are unused. */
+  /** The input is already Items (a Query block or another Items output): group_by and window are unused. */
   fromItems: boolean;
 }) {
   const c = node.config;
@@ -585,7 +736,7 @@ function ClassifierForm({
     <>
       {!fromItems && (
       <div className="f">
-        <span className="f-label">Query format</span>
+        <span className="f-label">Query</span>
         <div className="row2">
           <label className="f-hint">
             one question per
@@ -601,21 +752,28 @@ function ClassifierForm({
         </div>
       </div>
       )}
-      <Field label="Prompt" hint="The question the model answers about each item. Examples go here too.">
+      <Field
+        label="Prompt"
+        hint="The question the auditor LLM answers about each item. The box puts it inside its own prompt, with the labels and the examples: see “What the auditor LLM is sent” below."
+      >
         <textarea rows={5} value={c.instructions} onChange={(e) => cfg({ instructions: e.target.value })} />
       </Field>
       <details className="f">
-        <summary className="f-label">Answers the model may give</summary>
+        <summary className="f-label">Answers the auditor LLM may give</summary>
         <span className="f-hint">
-          The model must answer each question with one of these labels, never free text. That is why only counts
-          can leave the box. A flagged label counts as a finding in the report.
+          The box accepts only one of these labels and a score as the answer, never free text. A Report can release
+          counts, shares, the highest score and yes/no values of them. Names and descriptions are part of the prompt.
+        </span>
+        <span className="f-hint">
+          Flag marks the labels the audit looks for: the prompt's examples are named after them, and when a long text
+          is asked in pieces a flagged answer wins. A Report reads labels by name, not by this mark.
         </span>
         <table className="io labels">
           <thead>
             <tr>
               <th>name</th>
               <th>description</th>
-              <th title="Counts as a finding">flag</th>
+              <th title="A label the audit looks for">flag</th>
               <th />
             </tr>
           </thead>
@@ -672,6 +830,15 @@ function ClassifierForm({
           )}
         </div>
       </Field>
+      <details className="f">
+        <summary className="f-label">Examples</summary>
+        <span className="f-hint">One per line. The box adds them to the prompt, after the labels.</span>
+        <span className="f-hint">Texts that should get a flagged label</span>
+        <LinesInput value={c.positive_examples} onChange={(positive_examples) => cfg({ positive_examples })} />
+        <span className="f-hint">Texts that should not</span>
+        <LinesInput value={c.negative_examples} onChange={(negative_examples) => cfg({ negative_examples })} />
+      </details>
+      <ModelField id={c.model.id} model={c.model} onChange={(id) => cfg({ model: { ...c.model, id } })} />
     </>
   );
 }
@@ -696,11 +863,22 @@ function OutputEditor({
       <div className="row2">
         <CommitInput className="mono" value={out.name} onCommit={(v) => op(renameOutput(plan, node.id, v))} />
         <Select value={out.type} onChange={(e) => put({ ...out, type: e.target.value as Output["type"] })}>
-          {PORT_TYPES.map((t) => (
-            <option key={t}>{t}</option>
-          ))}
+          {(node.type === "run_llm" ? PORT_TYPES.filter((t) => t === "Items" || t === "Value" || t === out.type) : PORT_TYPES).map(
+            (t) => (
+              <option key={t}>{t}</option>
+            ),
+          )}
         </Select>
       </div>
+      {node.type === "run_llm" && (
+        <span className="f-hint">
+          {out.type === "Items"
+            ? "Items: one answer per item. The answer's text takes the place of the item's text."
+            : out.type === "Value"
+              ? "Value: one call over all the inputs, answering with the fields below."
+              : "The box refuses this: a free prompt returns Items or a Value."}
+        </span>
+      )}
       {out.type === "Value" && (
         <>
           <table className="io">
@@ -764,7 +942,8 @@ function RunPythonForm({ plan, node, set, op }: { plan: Plan; node: RunPython; s
         label="Python"
         hint={
           <>
-            Called as <code>run({args.map((a) => a.name).join(", ") || "…"})</code>
+            The box runs this text as it stands. It may import only re, math, collections, itertools, statistics and
+            json. Called as <code>run({args.map((a) => a.name).join(", ") || "…"})</code>
             {args.length ? ", where each argument is:" : "."}
             {args.length > 0 && (
               <ul className="arglist">
@@ -794,14 +973,17 @@ function RunLlmForm({ plan, node, set, op }: { plan: Plan; node: RunLlm; set: (n
   const cfg = (patch: Partial<RunLlm["config"]>) => set({ ...node, config: { ...c, ...patch } });
   return (
     <>
-      <Field label="System prompt">
+      <Field
+        label="System prompt"
+        hint="The box puts this inside its own system prompt: see “What the auditor LLM is sent” below."
+      >
         <textarea rows={3} value={c.system_prompt} onChange={(e) => cfg({ system_prompt: e.target.value })} />
       </Field>
       <Field
         label="User prompt"
         hint={
           <>
-            Insert an input:{" "}
+            The box sends an input only where this prompt names it. Insert an input:{" "}
             {Object.keys(node.inputs).map((k) => (
               <button
                 key={k}
@@ -822,6 +1004,7 @@ function RunLlmForm({ plan, node, set, op }: { plan: Plan; node: RunLlm; set: (n
           onChange={(e) => cfg({ user_prompt: e.target.value })}
         />
       </Field>
+      <ModelField id={c.model.id} model={c.model} onChange={(id) => cfg({ model: { ...c.model, id } })} />
       <OutputEditor plan={plan} node={node} op={op} set={set} />
     </>
   );
@@ -847,6 +1030,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
   const c = node.config;
   const cfg = (patch: Partial<FinalReport["config"]>) => set({ ...node, config: { ...c, ...patch } });
   const paths = reportPaths(plan, node);
+  const src = reportSource(plan, node);
   const typeOf = (p: string) => paths.find((x) => x.path === p)?.type;
   return (
     <>
@@ -856,7 +1040,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
           <thead>
             <tr>
               <th>name</th>
-              <th>from</th>
+              <th>what it says</th>
               <th>type</th>
               <th />
             </tr>
@@ -887,7 +1071,7 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
                       )}
                       {paths.map((p) => (
                         <option key={p.path} value={p.path}>
-                          {p.path}
+                          {pathMeaning(src, p.path)}
                         </option>
                       ))}
                     </Select>
@@ -925,14 +1109,17 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
           + field
         </button>
       </div>
-      <Field label="Min count" hint="A count below this number is reported as 0. With 5, a label seen in 3 sessions shows 0, so no single session can be picked out.">
+      <Field
+        label="Min count"
+        hint="A whole number above 0 and below this is released as 0: with 5, a label seen on 3 items shows 0. Yes/no values, shares and scores are released as they are. With 1 nothing is changed."
+      >
         <NumberInput
           value={c.privacy.min_count}
           min={1}
           onChange={(min_count) => cfg({ privacy: { ...c.privacy, min_count } })}
         />
       </Field>
-      <Field label="Max result bytes" hint="A report larger than this is not released. Up to 4096.">
+      <Field label="Max result bytes" hint="A result larger than this fails the run and nothing is released. Up to 4096.">
         <NumberInput
           value={c.privacy.max_result_bytes}
           min={1}
@@ -946,8 +1133,12 @@ function ReportForm({ plan, node, set }: { plan: Plan; node: FinalReport; set: (
           checked={c.privacy.allow_free_text}
           onChange={(e) => cfg({ privacy: { ...c.privacy, allow_free_text: e.target.checked } })}
         />
-        Allow text fields written by the model
+        Allow text fields
       </label>
+      <span className="f-hint">
+        A text field can carry what the auditor LLM wrote or, from a Code block, text from the logs: up to 1024
+        characters each.
+      </span>
     </>
   );
 }
@@ -1037,7 +1228,10 @@ function RecordsReportForm({
             </div>
             <span className="f-hint">Agent ids name the people who sent the records.</span>
           </div>
-          <Field label="Min count" hint="A count below this number is reported as 0.">
+          <Field
+            label="Min count"
+            hint="A record, session, agent or per-kind count above 0 and below this is released as 0. The text size and, with the records included, their total are released as they are."
+          >
             <NumberInput value={c.min_count} min={1} onChange={(min_count) => cfg({ min_count })} />
           </Field>
           <Field label="Max result bytes" hint={`Up to ${MAX_RESULT_BYTES}. Records stop before the report would pass it.`}>

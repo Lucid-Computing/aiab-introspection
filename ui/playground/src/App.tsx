@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AGREEMENT, loadAgreement, READONLY, saveAgreement, type ServerIssue } from "./agreement";
+import { AGREEMENT, loadAgreement, pageMessage, READONLY, saveAgreement, type ServerIssue, type SignChecks } from "./agreement";
 import Canvas from "./components/Canvas";
 import CodePane from "./components/CodePane";
 import { Select } from "./components/fields";
@@ -22,6 +22,8 @@ interface Server {
   error: string | null;
   /** The box loader's reasons for refusing the last save; cleared by the next edit. */
   refused: Issue[];
+  /** The server's sign checks for the saved version; null until the plan has loaded. */
+  checks: SignChecks | null;
 }
 
 const fromServer = (issues: ServerIssue[]): Issue[] =>
@@ -44,6 +46,7 @@ export default function App() {
     saving: false,
     error: null,
     refused: [],
+    checks: null,
   });
 
   useEffect(() => {
@@ -66,6 +69,7 @@ export default function App() {
           editable: s.editable && !READONLY,
           loading: false,
           refused: fromServer(s.issues),
+          checks: s.checks,
         }));
       })
       .catch((e: Error) => {
@@ -78,7 +82,7 @@ export default function App() {
     };
   }, []);
 
-  const lint = useMemo(() => lintPlan(plan), [plan]);
+  const lint = useMemo(() => lintPlan(plan, { agreement: Boolean(AGREEMENT) }), [plan]);
   const issues = useMemo(() => [...server.refused, ...lint], [server.refused, lint]);
   const bad = useMemo(() => badBindings(plan), [plan]);
   const located = useMemo(
@@ -115,7 +119,14 @@ export default function App() {
     setServer((x) => ({ ...x, saving: true }));
     const r = await saveAgreement(AGREEMENT, plan, server.digest);
     if (r.ok) {
-      setServer((x) => ({ ...x, saving: false, digest: r.digest, savedCode: currentCode, refused: [] }));
+      setServer((x) => ({
+        ...x,
+        saving: false,
+        digest: r.digest,
+        savedCode: currentCode,
+        refused: [],
+        checks: r.checks,
+      }));
     } else {
       setServer((x) => ({ ...x, saving: false, refused: fromServer(r.issues) }));
       dispatch({ type: "toast", kind: "error", text: r.message });
@@ -202,10 +213,10 @@ export default function App() {
   useEffect(() => {
     if (!AGREEMENT || !EMBEDDED) return;
     window.parent.postMessage(
-      { type: "aiab-plan", dirty, canSave, note: saveNote, bad: noteBad },
+      pageMessage({ dirty, canSave, note: saveNote, bad: noteBad }, server),
       window.location.origin,
     );
-  }, [dirty, canSave, saveNote, noteBad]);
+  }, [dirty, canSave, saveNote, noteBad, server.digest, server.checks]);
 
   return (
     <ReactFlowProvider>
@@ -281,7 +292,7 @@ export default function App() {
           <button
             className={`bar-toggle${codeOpen ? " on" : ""}`}
             aria-pressed={codeOpen}
-            title={codeOpen ? "Hide the plan as Python" : "Show the plan as Python"}
+            title={codeOpen ? "Hide the plan file" : "Show the plan file"}
             onClick={() => dispatch({ type: "toggleCode" })}
           >
             <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">

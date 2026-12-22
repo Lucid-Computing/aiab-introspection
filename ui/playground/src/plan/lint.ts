@@ -1,6 +1,8 @@
 /** Problems in a well-formed plan. Shown on nodes and in the issue list; never blocking edits. */
+import { unsentInputs } from "./prompt";
 import { ruleIssue, ruleUnfinished } from "./filter";
 import { LOG_SOURCES } from "./mockLogs";
+import { MODELS } from "./ops";
 import { acceptedTypes, accepts, inputType } from "./ports";
 import { parseQuery, queryCode } from "./query";
 import { assignable, fieldPath, resolveReportPath } from "./report";
@@ -39,7 +41,15 @@ export function pythonIssues(code: string, inputs: string[]): string[] {
   return out;
 }
 
-export function lintPlan(plan: Plan): Issue[] {
+/** The Auditor LLM's prompt in a new agreement made without a description (ui/server/template/plan.json). */
+export const TEMPLATE_INSTRUCTIONS = "TODO: the behaviour this audit looks for, as a yes/no question";
+
+/**
+ * `agreement`: the plan is an agreement's, so it is also checked for what signing needs
+ * beyond the box: the site does not sign a plan whose Log Source names no session
+ * (plan_view.sign_hold). Neither check blocks Save.
+ */
+export function lintPlan(plan: Plan, { agreement = false }: { agreement?: boolean } = {}): Issue[] {
   const issues: Issue[] = [];
   const at = (i: number, ...rest: (string | number)[]) => ["nodes", i, ...rest];
   const err = (nodeId: string, path: (string | number)[], message: string) =>
@@ -48,6 +58,9 @@ export function lintPlan(plan: Plan): Issue[] {
     issues.push({ severity: "warning", nodeId, path, message });
   const todo = (nodeId: string, path: (string | number)[], message: string) =>
     issues.push({ severity: "error", kind: "incomplete", nodeId, path, message });
+  // Shown on the block like a todo, but Save stays open.
+  const note = (nodeId: string, path: (string | number)[], message: string) =>
+    issues.push({ severity: "warning", kind: "incomplete", nodeId, path, message });
 
   const reports = plan.nodes.filter(isReport);
   if (!plan.nodes.some((n) => n.type === "input_logs"))
@@ -56,7 +69,7 @@ export function lintPlan(plan: Plan): Issue[] {
     issues.push({ severity: "error", message: "The plan has no report: nothing would be disclosed" });
   if (reports.length > 1)
     reports.forEach((r) =>
-      err(r.id, at(plan.nodes.indexOf(r)), "A plan has exactly one report: Report or Report (old)"),
+      err(r.id, at(plan.nodes.indexOf(r)), "A plan has exactly one report: Report or Records report"),
     );
 
   plan.nodes.forEach((n, i) => {
@@ -67,9 +80,25 @@ export function lintPlan(plan: Plan): Issue[] {
           n.id,
           at(i, "inputs", name),
           `${n.id}.${name}: receives ${t}, but this node accepts ${acceptedTypes(n.type).join(" or ")}` +
-            (n.type === "final_report" ? ". Aggregate raw content first (Classifier or Run Python)." : ""),
+            (n.type === "final_report" ? ". Aggregate raw content first (an Auditor LLM answering with labels, or Code)." : ""),
         );
     }
+    // The box runs the models of its list and refuses a plan that names any other.
+    const model =
+      n.type === "classifier" || n.type === "run_llm"
+        ? n.config.model
+        : n.type === "filter_logs" && n.config.mode === "llm"
+          ? n.config.llm.model
+          : null;
+    if (model && !MODELS.includes(model.id))
+      err(
+        n.id,
+        at(i, "config", ...(n.type === "filter_logs" ? ["llm"] : []), "model", "id"),
+        `${n.id}: model "${model.id}" ` +
+          (MODELS.length === 1
+            ? `is not the pinned model (${MODELS[0]})`
+            : `is not one of the box's models (${MODELS.join(", ")})`),
+      );
     switch (n.type) {
       case "input_logs":
         if (!LOG_SOURCES[n.config.source] && !RUN_SOURCES.includes(n.config.source))
@@ -80,6 +109,8 @@ export function lintPlan(plan: Plan): Issue[] {
             at(i, "config", "filter", "kinds"),
             `${n.id}: no record kinds selected, so no records are admitted`,
           );
+        if (agreement && !n.config.filter.sessions?.length)
+          note(n.id, at(i, "config", "filter"), `${n.id}: tick at least one session before signing`);
         break;
       case "filter_logs": {
         if (!n.inputs.records) todo(n.id, at(i, "inputs"), `${n.id}: connect the records to filter`);
@@ -100,15 +131,17 @@ export function lintPlan(plan: Plan): Issue[] {
         break;
       }
       case "classifier": {
-        if (!n.inputs.items) todo(n.id, at(i, "inputs"), `${n.id}: connect logs or items to classify`);
+        if (!n.inputs.items) todo(n.id, at(i, "inputs"), `${n.id}: connect the items to ask about`);
         const names = n.config.labels.map((l) => l.name);
-        if (names.length < 2) err(n.id, at(i, "config", "labels"), `${n.id}: a classifier needs at least two labels`);
+        if (names.length < 2) err(n.id, at(i, "config", "labels"), `${n.id}: an Auditor LLM needs at least two labels`);
         const dup = names.find((l, k) => names.indexOf(l) !== k);
         if (dup) err(n.id, at(i, "config", "labels"), `${n.id}: label "${dup}" appears twice`);
         if (names.includes("abstain"))
           err(n.id, at(i, "config", "labels"), `${n.id}: "abstain" is reserved for scores below the threshold`);
         if (!n.config.instructions.trim())
-          warn(n.id, at(i, "config", "instructions"), `${n.id}: no classification instructions`);
+          warn(n.id, at(i, "config", "instructions"), `${n.id}: write the question to ask about each item`);
+        else if (n.config.instructions.trim() === TEMPLATE_INSTRUCTIONS)
+          note(n.id, at(i, "config", "instructions"), `${n.id}: replace the template's prompt with your question`);
         break;
       }
       case "run_python":
@@ -129,11 +162,11 @@ export function lintPlan(plan: Plan): Issue[] {
           if (q) {
             // The pane shows only the two settings, so the code must be what they generate.
             if (n.config.code !== queryCode(q))
-              warn(n.id, at(i, "config", "code"), `${n.id}: the code is not what the Query format settings generate`);
+              warn(n.id, at(i, "config", "code"), `${n.id}: the code is not what the Query settings generate`);
             if (ins.length > 1 || ins.some((k) => (inputType(plan, n, k) ?? "LogRecords") !== "LogRecords"))
-              err(n.id, at(i, "inputs"), `${n.id}: a Query format block reads one LogRecords input`);
+              err(n.id, at(i, "inputs"), `${n.id}: a Query block reads one LogRecords input`);
             if (out.type !== "Items")
-              err(n.id, at(i, "config", "output", "type"), `${n.id}: a Query format block outputs Items`);
+              err(n.id, at(i, "config", "output", "type"), `${n.id}: a Query block outputs Items`);
           }
         }
         if (n.type === "run_llm") {
@@ -141,17 +174,25 @@ export function lintPlan(plan: Plan): Issue[] {
           for (const m of n.config.user_prompt.matchAll(/\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g))
             if (!ins.includes(m[1]))
               err(n.id, at(i, "config", "user_prompt"), `${n.id}: prompt uses {{${m[1]}}}, which is not an input`);
+          // The box fills in {{name}} and nothing else (graph.py, render): an input the
+          // prompt does not name never reaches the model. The box accepts such a plan.
+          for (const name of unsentInputs(n))
+            warn(
+              n.id,
+              at(i, "config", "user_prompt"),
+              `${n.id}: the user prompt does not name {{${name}}}, so the auditor LLM is never sent it`,
+            );
           if (out.type !== "Items" && out.type !== "Value")
             err(
               n.id,
               at(i, "config", "output", "type"),
-              `${n.id}: a model call produces Items (one answer per item) or a Value`,
+              `${n.id}: a free prompt produces Items (one answer per item) or a Value`,
             );
           if (out.type === "Value" && !Object.keys(out.fields).length)
             err(
               n.id,
               at(i, "config", "output", "fields"),
-              `${n.id}: a model call producing a Value must declare its fields`,
+              `${n.id}: a free prompt producing a Value must declare its fields`,
             );
           const lists = ins.filter((k) => ["LogRecords", "Items"].includes(inputType(plan, n, k) ?? ""));
           if (out.type === "Items" && lists.length !== 1)

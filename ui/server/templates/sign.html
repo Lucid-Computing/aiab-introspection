@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active = "agreements" %}
-{% block head %}{% if keys and keys.busy and not key_wait %}<meta http-equiv="refresh" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
+{% block head %}{% if keys and keys.busy and not key_wait %}<meta name="live" content="20">{% endif %}<script src="/assets/sign.js" defer></script>{% endblock %}
 {% block content %}
 <p class="crumb"><a href="/agreements" class="link">← Agreements</a>{% if view %} · <a href="{{ base }}/plan" class="link">{{ view.plan_id }}</a>{% endif %}</p>
 <h1>Sign</h1>
@@ -10,9 +10,12 @@
 <p style="margin: var(--space-3) 0 0"><form method="post" action="/copy/pull" class="inline"><button class="btn btn--ghost btn--sm">Catch up now</button></form>{% if copy.dirty %} <form method="post" action="/copy/reset" class="inline" data-confirm="This moves the copy's local changes into a git stash (nothing is deleted; git stash list shows them) and then catches up with GitHub. Continue?"><button class="btn btn--ghost btn--sm">Set local changes aside and catch up</button></form>{% endif %}</p></div>{% endif %}
 {% for party, problem in server_problems.items() if problem %}<p class="form-message error">The server cannot sign as the {{ party }}: {{ problem }}.</p>{% endfor %}
 {% if view %}
-{% if view.issue %}<p class="form-message error">The box would reject this plan: <span class="mono">{{ view.issue }}</span> ({{ view.issue_where }}). Fix it before signing.</p>{% endif %}
+{% if view.issue %}<p class="form-message error">The box would reject this plan: <span class="mono">{{ view.issue }}</span> ({{ view.issue_where }}). Fix it before signing.</p>
+{% elif view.hold %}<p class="form-message error">Not ready to sign: {{ view.hold }}. <a class="link" href="{{ base }}/plan">Edit the plan</a> first.</p>{% endif %}
+{% if view.caution %}<p class="form-message warn">Check before signing: {{ view.caution }}.</p>{% endif %}
 <p class="plan-digest">{{ view.digest }}</p>
 {% if view.discloses %}<p class="plan-discloses">{{ view.discloses }}</p>{% endif %}
+{% with leaves = view.leaves, unfolded = true %}{% include "_released.html" %}{% endwith %}
 
 <div class="stack">
   {% for party in parties %}{% set s = view.signatures[party] %}
@@ -35,7 +38,10 @@
         <button class="btn btn--ghost">Re-sign</button>
       </form>
       {% elif party in issuer_parties %}
-      <p>{% if view.issue %}<button class="btn btn--primary" disabled>Sign</button>{% else %}<a class="btn btn--primary quick-sign" href="{{ base }}/sign" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-upload="{{ base }}/sign/upload" data-next="{{ base }}/sign" data-certify="/sign/certificate">Sign</a>{% endif %}</p>
+      <p>{% if view.issue or view.hold %}<button class="btn btn--primary" disabled>Sign</button>{% else %}<a class="btn btn--primary quick-sign" href="{{ base }}/sign" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-upload="{{ base }}/sign/upload" data-next="{{ base }}/sign" data-certify="/sign/certificate">Sign</a>{% endif %}</p>
+      {% elif view.hold %}
+      {# Held back: no key set-up either. The lab card's server Sign below shows its own disabled button. #}
+      {% if not server_sign %}<p><button class="btn btn--primary" disabled>Sign</button></p>{% endif %}
       {% else %}
       {# The browser's Sign posts its signature and certificate through this form (sign.js). #}
       <form id="upload-form-{{ party }}" method="post" action="{{ base }}/sign/upload" hidden>
@@ -44,7 +50,7 @@
         <input type="hidden" id="sig-{{ party }}" name="signature">
         <input type="hidden" id="cert-{{ party }}" name="certificate">
       </form>
-      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}">
+      <div class="browser-key" data-party="{{ party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[party] or '' }}" data-live-keep>
         <p class="field-hint browser-key-note" hidden></p>
         <div data-state="unsupported" hidden>
           <p class="explain">This browser cannot make signing keys. Use a newer Safari, Firefox or Chrome.</p>
@@ -72,7 +78,7 @@
       {% if server_sign %}
       <form method="post" action="{{ base }}/sign/lab" class="server-sign">
         <input type="hidden" name="digest" value="{{ view.digest }}">
-        <button class="btn btn--primary"{% if view.issue %} disabled{% endif %}>Sign</button>
+        <button class="btn btn--primary"{% if view.issue or view.hold %} disabled{% endif %}>Sign</button>
         {% if settings.lab_signer_authorized_by %}<span class="server-sign-by"><span class="text-muted">Authorized by:</span> {{ settings.lab_signer_authorized_by }}</span>{% endif %}
       </form>
       {% endif %}

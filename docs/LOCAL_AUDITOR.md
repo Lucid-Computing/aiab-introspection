@@ -22,7 +22,7 @@ policy to a separately approved digest. `verify` prints the policy digest and sa
 the image is unverified. Outside local mode, the auditor requires approved Tinfoil
 release and policy digests, invokes the Tinfoil CLI and fetches artifacts through
 the SDK's verified TLS transport. See the
-[attested deployment procedure](../deploy/tinfoil/README.md). An expected release
+[attested deployment procedure](../static/deploy/tinfoil/README.md). An expected release
 digest cannot be verified in local mode.
 
 `report` and `rollup` validate signatures, exact report fields, finalized counters,
