@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report privately through [GitHub's private vulnerability reporting](https://github.com/Lucid-Computing/aiab-introspection/security/advisories/new). If that form is unavailable, email jonathan.ng@lucidcomputing.ai. Do not open a public issue, and do not include real log contents or keys in the report.
+Report privately through [GitHub's private vulnerability reporting](https://github.com/Lucid-Computing/snoopy/security/advisories/new). If that form is unavailable, email jonathan.ng@lucidcomputing.ai. Do not open a public issue, and do not include real log contents or keys in the report.
 
 We acknowledge a report within three working days and agree a disclosure date with you, normally within 90 days.
 

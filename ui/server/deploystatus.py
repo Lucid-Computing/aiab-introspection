@@ -63,7 +63,8 @@ def _client() -> httpx.AsyncClient:
     token = _token()
     if token:
         headers["Authorization"] = "Bearer " + token
-    return httpx.AsyncClient(timeout=6.0, headers=headers)
+    # GitHub answers 301 for a renamed repository until AIAB_REPO has the new name.
+    return httpx.AsyncClient(timeout=6.0, headers=headers, follow_redirects=True)
 
 
 async def _fetch(path: str, params: dict | None, raw: bool):
