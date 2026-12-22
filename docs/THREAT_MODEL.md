@@ -43,7 +43,8 @@ measured release config separately pins the OCI application image digest. CLI
 verification must succeed with complete code/enclave measurements and a matching
 TLS key. Audit artifacts are fetched through the SDK's verified, pinned TLS
 transport, with repo/release/code/key identity checked before and after each fetch.
-An SDK re-verification after key rotation requires a fresh audit. An expected policy
+The SDK attests again by itself when the box's TLS key changes; `PinnedConnection.approve`
+refuses the new key, so a key rotation requires a fresh audit. An expected policy
 manifest is generated offline from reviewed source/settings, never approved merely
 by fetching the running server's manifest. The live `v0.1.1` deployment passed
 hardware/release verification and independently pinned policy verification on

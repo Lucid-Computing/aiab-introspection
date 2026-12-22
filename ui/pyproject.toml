@@ -16,7 +16,7 @@ dependencies = [
     # OpenID Connect login: the ID token is a signed JWT.
     "pyjwt[crypto]>=2.9,<3",
     # The Slack export bundle: AES-256-GCM (server.slackexport); also PyJWT's crypto extra.
-    "cryptography>=43,<47",
+    "cryptography>=48,<52",
     "zstandard>=0.25.0",
 ]
 

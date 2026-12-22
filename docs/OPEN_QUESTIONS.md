@@ -90,7 +90,8 @@ the Tinfoil template mounts `/tmp` as tmpfs with a read-only root; no persistent
 volume is configured. [Prompt caching](https://docs.tinfoil.sh/sdk/prompt-caching).
 
 8. **Auditor digest semantics.** Current CLI v0.18.5 JSON `digest` and Python SDK
-   0.14.0 `release_digest` are the release's `tinfoil.hash`/Sigstore subject digest.
+   0.16.1 `code_digest` (`release_digest` in 0.14.0) are the release's
+   `tinfoil.hash`/Sigstore subject digest.
    They are not Docker image digests or raw SNP/TDX measurements. AIAB's
    `--expected-digest` pins that release value, and the tagged measured config must
    separately pin the approved image. The CLI JSON has no explicit debug boolean;
