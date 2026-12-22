@@ -2,9 +2,9 @@
 
 **Privacy-preserving inference introspection inside a confidential VM.** The lab and the auditor agree on an audit plan, both sign it, and the box runs exactly that plan over signed logs and returns a small signed report.
 
-Snoopy was called AIAB (Auditor-in-a-Box), after the design pattern it implements. The code, environment variables, schema names, image names and this repository's URL still use `aiab`.
+Snoopy was called AIAB (Auditor-in-a-Box), after the design pattern it implements. The code, environment variables, schema names, and image names still use `aiab`.
 
-[![Check](https://img.shields.io/github/actions/workflow/status/Lucid-Computing/aiab-introspection/check.yml?branch=dev&style=for-the-badge&label=check&logo=githubactions&logoColor=white)](https://github.com/Lucid-Computing/aiab-introspection/actions/workflows/check.yml)
+[![Check](https://img.shields.io/github/actions/workflow/status/Lucid-Computing/snoopy/check.yml?branch=dev&style=for-the-badge&label=check&logo=githubactions&logoColor=white)](https://github.com/Lucid-Computing/snoopy/actions/workflows/check.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](static/pyproject.toml)
 [![uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9?style=for-the-badge&logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
 [![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?style=for-the-badge&logo=ruff&logoColor=black)](https://docs.astral.sh/ruff/)

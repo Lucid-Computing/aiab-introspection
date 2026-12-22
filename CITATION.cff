@@ -5,7 +5,7 @@ abstract: "A lab and an auditor agree on an audit plan and both sign it. The box
 type: software
 authors:
   - name: "Lucid Computing"
-repository-code: "https://github.com/Lucid-Computing/aiab-introspection"
+repository-code: "https://github.com/Lucid-Computing/snoopy"
 license: Apache-2.0
 keywords:
   - ai-verification

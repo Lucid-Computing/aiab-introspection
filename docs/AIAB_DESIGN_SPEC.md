@@ -53,7 +53,7 @@ Merits of the split:
 Repository layout:
 
 ```
-aiab-introspection/
+snoopy/
 ├── static/        the box: aiab/ auditor/ deploy/ tests/ demo/; Python project root (pyproject.toml, uv.lock, Makefile)
 ├── plan/          the plan (3.2)
 ├── ui/            the agreement UI (4)

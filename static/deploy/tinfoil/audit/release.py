@@ -236,7 +236,7 @@ def main():
         parser.error("Tag must be vMAJOR.MINOR.PATCH")
     root = Path(__file__).resolve().parents[4]
     baseline = Path(__file__).parent
-    source_repo = "Lucid-Computing/aiab-introspection"
+    source_repo = "Lucid-Computing/snoopy"
     # Everything that differs between environments (production, staging) is in release.json
     # on the environment's branch: the public config repo, the Tinfoil instance and the image.
     prior = json.loads((baseline / "release.json").read_text())

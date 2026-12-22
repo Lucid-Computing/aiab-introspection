@@ -19,7 +19,7 @@ services:
       - key: ANTHROPIC_API_KEY  # server-side key for plan authoring with Claude Opus 5.5
         sync: false
       - key: AIAB_REPO
-        value: Lucid-Computing/aiab-introspection
+        value: Lucid-Computing/snoopy
       - key: AIAB_CHECKOUT_BRANCH
         value: dev       # the branch the box is built from; the UI reads its release pins and trust file
       - key: AIAB_AUTO_PULL

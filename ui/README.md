@@ -205,7 +205,7 @@ To try the container locally against a throwaway bare repository instead of GitH
 ```sh
 docker build --platform linux/amd64 -f ui/Dockerfile -t aiab-ui .   # Render runs amd64 only; a default build on an Apple Silicon Mac is arm64 and will not start there
 docker run --rm -p 8090:8090 -v /path/to/origin.git:/origin.git -v aiab-data:/data \
-  -e AIAB_REPO=Lucid-Computing/aiab-introspection -e AIAB_REPO_URL=file:///origin.git \
+  -e AIAB_REPO=Lucid-Computing/snoopy -e AIAB_REPO_URL=file:///origin.git \
   -e AIAB_CHECKOUT_BRANCH=ui-design -e UI_BOOTSTRAP_ACCOUNTS=teddy:lab:lab-pass-123 aiab-ui
 ```
 

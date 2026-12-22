@@ -9,8 +9,8 @@ Python 3.12+ and [uv](https://docs.astral.sh/uv/). Each Python part (`static/`, 
 The box's tests need Linux x86_64: its worker sandbox uses seccomp and refuses other platforms (`static/aiab/baked/worker.py`). On macOS or ARM, run `make check-ui check-playground check-logger`, or use a Linux x86_64 VM for the box. With Node 22+ on `PATH`, the UI's tests also run 6 browser-signing parity tests that are otherwise skipped.
 
 ```sh
-git clone https://github.com/Lucid-Computing/aiab-introspection.git
-cd aiab-introspection   # the clone checks out dev, the default branch
+git clone https://github.com/Lucid-Computing/snoopy.git
+cd snoopy   # the clone checks out dev, the default branch
 make check
 ```
 
