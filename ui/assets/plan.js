@@ -1,13 +1,20 @@
 // The plan page while editing (plan.html): its Save button drives the builder frame, and
 // leaving with unsaved changes asks first.
-// The frame posts {type: "aiab-plan", dirty, canSave, note, bad} whenever that changes; the
-// page posts {type: "aiab-plan-save"} back when Save is clicked. A link or form on this page
+// The frame posts {type: "aiab-plan", dirty, canSave, note, bad, hold, caution} whenever that
+// changes; the page posts {type: "aiab-plan-save"} back when Save is clicked. hold and caution
+// are the server's sign checks for the saved version (plan_view.sign_hold, sign_caution): a
+// string or null, absent until the frame has loaded the plan. The page's Sign and its two
+// notices follow them, so they change on each save, not on each edit. A link or form on this page
 // opens the site's confirm dialog while changes are unsaved; closing the tab or typing another
 // address gets the browser's own prompt, which a page cannot replace.
 (function () {
   var frame = document.getElementById("builder");
   var button = document.getElementById("plan-save");
   var note = document.getElementById("plan-save-note");
+  var sign = document.getElementById("plan-sign");
+  var held = document.getElementById("plan-sign-held");
+  var holdNote = document.getElementById("plan-hold");
+  var cautionNote = document.getElementById("plan-caution");
   var dialog = document.getElementById("confirm");
   if (!frame || !button) return;
   var TEXT = "This plan has unsaved changes. Leaving loses them.";
@@ -23,7 +30,22 @@
       note.textContent = m.note || "";
       note.classList.toggle("bad", Boolean(m.bad));
     }
+    if ("hold" in m) {
+      var hold = m.hold ? String(m.hold) : "";
+      if (sign) sign.hidden = Boolean(hold);
+      if (held) {
+        held.hidden = !hold;
+        held.title = hold ? "Not ready to sign: " + hold : "";
+      }
+      show(holdNote, hold);
+    }
+    if ("caution" in m) show(cautionNote, m.caution ? String(m.caution) : "");
   });
+  function show(el, text) {
+    if (!el) return;
+    el.querySelector("span").textContent = text;
+    el.hidden = !text;
+  }
   button.addEventListener("click", function () {
     frame.contentWindow.postMessage({ type: "aiab-plan-save" }, location.origin);
   });

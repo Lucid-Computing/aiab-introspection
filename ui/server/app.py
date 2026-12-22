@@ -1544,6 +1544,10 @@ async def plan_document(request: Request, aid: str) -> Response:
             and holder["user"] == actor.get("username"),
             "issues": list(view.issues),
             "issue": view.issue,
+            # Why this site does not sign it yet, and what to check first: the plan page
+            # shows both while the builder edits it (plan.js).
+            "hold": view.hold,
+            "caution": view.caution,
             # The log sources this server offers, for the Input filter's choice.
             "sources": [{"id": s.id, "label": s.label} for s in settings.log_sources],
             # The models the box runs, the pinned one first: the builder offers no other.
@@ -1602,7 +1606,15 @@ async def plan_save(request: Request, aid: str) -> Response:
                 status_code=422,
             )
         saved(actor)
-        return JSONResponse({"digest": digest, "message": "Saved. This is a new version."})
+        # The saved file is this plan in canonical JSON, so these describe the new version.
+        return JSONResponse(
+            {
+                "digest": digest,
+                "message": "Saved. This is a new version.",
+                "hold": pv.sign_hold(payload["plan"]),
+                "caution": pv.sign_caution(payload["plan"]),
+            }
+        )
 
 
 @app.post("/archive/{name}/delete")

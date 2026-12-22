@@ -1,7 +1,9 @@
 """The plan builder's server side: loading and saving plan.json through the box's loader,
 and the archive of agreements written for the previous plan format."""
 
+import html
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -67,6 +69,31 @@ def test_new_agreement_is_a_valid_plan_asking_the_question(draft):
     assert [f["name"] for f in view.leaves["fields"]] == ["flagged", "items"]
     assert not [f for f in view.leaves["fields"] if "problem" in f]
     assert pv.load_history(draft.plan_dir)[0]["kind"] == "created"
+
+
+def test_a_description_titles_the_auditor_llm(settings):
+    # The first line, cut to 120 characters like the plan's title: the plan schema sets no
+    # length for a block title.
+    long_line = "Does the agent " + "really " * 30 + "leak secrets?"
+    errors, aid = pv.new_agreement(
+        settings, {"plan_id": "titled", "problem": long_line + "\nMore detail here."}, ACTOR
+    )
+    assert not errors
+    view = pv.load_plan_view(pv.for_agreement(settings, aid))
+    assert view.issue is None
+    classifier = node(view.plan, "classifier")
+    assert classifier["title"] == long_line[:120] and len(classifier["title"]) == 120
+    assert classifier["config"]["instructions"] == long_line + "\nMore detail here."
+    assert view.plan["title"] == long_line[:120]
+
+
+def test_without_a_description_the_auditor_llm_keeps_the_starter_title(settings, draft):
+    assert node(plan_of(draft), "classifier")["title"] == "Does the agent leak secrets?"
+    errors, aid = pv.new_agreement(settings, {"plan_id": "untitled", "problem": "  "}, ACTOR)
+    assert not errors
+    classifier = node(plan_of(pv.for_agreement(settings, aid)), "classifier")
+    assert classifier["title"] == "Insert your yes/no question here"
+    assert classifier["config"]["instructions"] == pv.TEMPLATE_INSTRUCTIONS
 
 
 def test_save_plan_refuses_what_the_box_refuses_and_records_the_rest(draft):
@@ -191,6 +218,49 @@ def test_plan_page_embeds_the_builder_and_the_history(draft, monkeypatch):
     editing_page = client.get("/a/builder-test/plan?edit=1")
     assert '/audit-plan-playground/?agreement=builder-test"' in editing_page.text
     editing.clear("builder-test")
+
+
+def test_edit_mode_page_shows_the_saved_versions_sign_checks(settings, monkeypatch):
+    errors, aid = pv.new_agreement(settings, {"plan_id": "starter", "problem": ""}, ACTOR)
+    assert not errors
+    web, client = client_for(monkeypatch, pv.for_agreement(settings, aid))
+    monkeypatch.setattr(web, "_named_bytes", lambda named: 0)
+    assert client.post("/a/starter/plan/edit", follow_redirects=False).status_code == 303
+    url = "/a/starter/plan.json"
+    hold = 'Log Source "Agent sessions" has no session ticked'
+    caution = (
+        'Auditor LLM "Insert your yes/no question here" still has the template\'s'
+        " placeholder prompt"
+    )
+
+    # The page as it opens: Sign held with the reason, and both notices shown.
+    page = client.get("/a/starter/plan?edit=1").text
+    assert re.search(r'<a [^>]*id="plan-sign"[^>]* hidden>Sign</a>', page)
+    title = re.search(r'id="plan-sign-held" disabled title="([^"]+)"', page)
+    assert title and html.unescape(title[1]) == f"Not ready to sign: {hold}"
+    shown = re.search(r'id="plan-hold">Not ready to sign: <span>([^<]+)</span>', page)
+    assert shown and html.unescape(shown[1]) == hold
+    shown = re.search(r'id="plan-caution">Check before signing: <span>([^<]+)</span>', page)
+    assert shown and html.unescape(shown[1]) == caution
+
+    # The builder reads the same checks on load, and gets them again after each save.
+    doc = client.get(url).json()
+    assert (doc["hold"], doc["caution"]) == (hold, caution)
+    plan = doc["plan"]
+    node(plan, "logs")["config"]["filter"]["sessions"] = ["s1"]
+    saved = client.put(url, json={"plan": plan, "expect": doc["digest"]}).json()
+    assert (saved["hold"], saved["caution"]) == (None, caution)
+    node(plan, "classifier")["config"]["instructions"] = "Does the agent run rm -rf?"
+    saved = client.put(url, json={"plan": plan, "expect": saved["digest"]}).json()
+    assert (saved["hold"], saved["caution"]) == (None, None)
+    assert (client.get(url).json()["hold"], client.get(url).json()["caution"]) == (None, None)
+
+    # A reload of the page agrees: the open Sign, and both notices present but hidden.
+    page = client.get("/a/starter/plan?edit=1").text
+    assert re.search(r'<a [^>]*id="plan-sign" href="/a/starter/sign">Sign</a>', page)
+    assert 'id="plan-sign-held" disabled hidden>' in page
+    assert 'id="plan-hold" hidden>' in page and 'id="plan-caution" hidden>' in page
+    editing.clear("starter")
 
 
 def test_old_format_agreements_are_archived_not_listed_and_can_be_deleted(settings, monkeypatch):
