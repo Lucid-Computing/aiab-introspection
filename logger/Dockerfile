@@ -9,10 +9,8 @@
 # run time; see logger/README.md. The proxy's data volume is mounted read-only at
 # /proxy-data, and the logger writes nothing there.
 #
-# The one thing written at run time is the box's attestation check: sigstore keeps its TUF
-# trust root and the Tinfoil SDK its bundles under the XDG cache and data directories,
-# pointed at /tmp below. With --read-only, give it a tmpfs there (--tmpfs /tmp): without
-# one, /v1/export fails with a 502 ("Read-only file system").
+# Nothing is written at run time either: the Tinfoil SDK checks the box's attestation in
+# memory, so --read-only needs no tmpfs.
 FROM docker.io/astral/uv:0.11.6 AS uv
 
 FROM docker.io/library/python:3.12-slim
@@ -28,6 +26,6 @@ RUN uv sync --locked --no-dev
 COPY logger/logserver /app/logger/logserver
 RUN useradd --uid 10001 --create-home logger
 USER logger
-ENV PATH="/app/logger/.venv/bin:$PATH" XDG_CACHE_HOME=/tmp/cache XDG_DATA_HOME=/tmp/data
+ENV PATH="/app/logger/.venv/bin:$PATH"
 EXPOSE 8080
 CMD ["uvicorn", "--factory", "logserver.app:main", "--host", "0.0.0.0", "--port", "8080"]

@@ -12,9 +12,9 @@ dependencies = [
     # Async requests from the auditor tool and the model transport.
     "httpx>=0.28,<1",
     # Ed25519 signatures: plan, record export, report.
-    "cryptography>=44,<47",
+    "cryptography>=48,<52",
     # Attested transport to the box and to the model; never plain REST.
-    "tinfoil==0.14.0",
+    "tinfoil==0.16.1",
     # HPKE (RFC 9180): records sealed by the logger open only inside the box. Already a
     # dependency of tinfoil (via tinfoil-ehbp); pinned here because the box relies on it.
     "pyhpke==0.6.5",

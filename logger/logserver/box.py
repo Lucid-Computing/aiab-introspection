@@ -23,14 +23,11 @@ class BoxError(RuntimeError):
 
 def attested_client(host: str, repo: str):
     """An HTTP client that can only reach the measured box at ``host``."""
-    from tinfoil import SecureClient
+    from tinfoil import EnclaveHTTPClient, RepoPin
 
-    secure = SecureClient(enclave=host, repo=repo, transport="tls")
-    client = secure.make_secure_http_client()
-    doc = secure.get_verification_document()
-    if doc.security_verified is not True or doc.config_repo != repo or doc.enclave_host != host:
-        raise BoxError("the box's attestation does not name this host and config repo")
-    return client
+    # Verifies before it returns. Its client refuses any other host, and attests the box again,
+    # against the same repo, when the box's TLS key changes or its attestation expires.
+    return EnclaveHTTPClient(host, RepoPin(repo)).http_client
 
 
 class Box:
