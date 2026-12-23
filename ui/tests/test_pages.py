@@ -555,18 +555,17 @@ def test_the_header_links_run_from_how_it_works_to_runs(client):
     assert at == sorted(at)
 
 
-def test_editing_puts_save_before_sign_and_loads_the_leave_guard(client, tmp_path, monkeypatch):
-    """While editing, the plan page's Save button drives the builder frame (plan.js) and
-    leaving with unsaved changes asks first; the frame itself shows no Save button."""
+def test_editing_shows_the_save_note_and_loads_the_leave_guard(client, tmp_path, monkeypatch):
+    """While editing, the builder saves by itself: the plan page has no Save button, only
+    the note that says when it last did, and plan.js guards leaving with unsaved changes."""
     monkeypatch.setattr(ui.pv, "sign_hold", lambda plan: None)  # the fixture names no session
     (tmp_path / "agreements/bio/signatures/lab.sig").unlink()
     (tmp_path / "agreements/bio/signatures/auditor.sig").unlink()
     page = client.post("/a/bio/plan/edit", follow_redirects=True).text
     assert '<script src="/assets/plan.js?v=' in page
-    save = page.index('<button class="btn btn--primary" id="plan-save" disabled>Save</button>')
-    sign = page.index('<a class="btn btn--primary" id="plan-sign" href="/a/bio/sign">Sign</a>')
-    assert save < sign
-    assert 'id="plan-save-note" role="status"' in page
+    assert 'id="plan-save"' not in page
+    assert '<a class="btn btn--primary" id="plan-sign" href="/a/bio/sign">Sign</a>' in page
+    assert 'id="plan-save-note"' in page
     assert '<p class="plan-digest" id="plan-digest">sha256:' in page  # plan.js follows saves
     assert client.get("/assets/plan.js").status_code == 200
 

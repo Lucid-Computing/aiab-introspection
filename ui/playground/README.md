@@ -43,8 +43,9 @@ Two modes, one bundle:
 - **Agreement mode**, embedded in the agreement UI's plan page at
   `/audit-plan-playground/?agreement=<id>` (`src/agreement.ts`): the plan comes from
   `GET /a/<id>/plan.json` and goes back with `PUT`; the server runs the box's loader on every
-  save and answers with its reasons, which the builder shows on the nodes. Nothing is kept in
-  the browser. `&readonly=1` hides Save.
+  save and answers with its reasons, which the builder shows on the nodes. Each change is saved
+  by itself, one second after the last edit, unless the plan has errors; a note says when the
+  last save was. Nothing is kept in the browser. `&readonly=1` turns editing off.
 - **Standalone playground**, without the parameter: sample plans (the first is the deployed
   plan, read from `plan/plan.json` at build time), localStorage, Export / Import. Nothing runs
   and nothing is sent anywhere.

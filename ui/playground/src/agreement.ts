@@ -18,6 +18,8 @@ export const READONLY = params.get("readonly") === "1";
 export interface ServerPlan {
   plan: Plan;
   digest: string;
+  /** When the plan last changed on the server, by this browser's clock; null if unknown. */
+  savedAt: number | null;
   editable: boolean;
   frozen: boolean;
   issue: string | null;
@@ -34,6 +36,15 @@ const checksOf = (body: { hold?: unknown; caution?: unknown }): SignChecks => ({
   hold: typeof body.hold === "string" && body.hold ? body.hold : null,
   caution: typeof body.caution === "string" && body.caution ? body.caution : null,
 });
+/** "last saved 12 secs ago": how long ago the last save was, in its largest unit. */
+export function savedAgo(savedAt: number | null, now: number): string {
+  if (savedAt === null) return "saved";
+  const secs = Math.max(0, Math.floor((now - savedAt) / 1000));
+  if (secs < 2) return "last saved just now";
+  const [n, unit] =
+    secs < 60 ? [secs, "sec"] : secs < 3600 ? [Math.floor(secs / 60), "min"] : secs < 86400 ? [Math.floor(secs / 3600), "hr"] : [Math.floor(secs / 86400), "day"];
+  return `last saved ${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
 /** What the builder tells the plan page around it (ui/assets/plan.js) whenever it changes. */
 export interface PageState {
   dirty: boolean;
@@ -74,6 +85,7 @@ export async function loadAgreement(id: string): Promise<ServerPlan> {
   return {
     plan: checked.plan,
     digest: String(body.digest),
+    savedAt: typeof body.saved_ago === "number" ? Date.now() - body.saved_ago * 1000 : null,
     editable: Boolean(body.editable),
     frozen: Boolean(body.frozen),
     issue: body.issue ?? null,
@@ -84,17 +96,25 @@ export async function loadAgreement(id: string): Promise<ServerPlan> {
 
 export type SaveResult =
   | { ok: true; digest: string; checks: SignChecks }
-  | { ok: false; message: string; issues: ServerIssue[] };
+  /** retry: the same save may work later (no connection, a server error, a login), so the
+   *  builder tries again by itself. A refusal waits for the next edit. */
+  | { ok: false; message: string; issues: ServerIssue[]; retry?: boolean };
 
 export async function saveAgreement(id: string, plan: Plan, expect: string): Promise<SaveResult> {
-  const r = await fetch(url(id), {
-    method: "PUT",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ plan, expect }),
-  });
+  let r: Response;
+  try {
+    r = await fetch(url(id), {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ plan, expect }),
+    });
+  } catch {
+    return { ok: false, message: "Not saved: no connection to the server. Trying again.", issues: [], retry: true };
+  }
   const body = await r.json().catch(() => ({}));
   if (r.ok) return { ok: true, digest: String(body.digest), checks: checksOf(body) };
-  if (r.status === 401) return { ok: false, message: "Your session expired. Sign in again, then save.", issues: [] };
+  if (r.status === 401) return { ok: false, message: "Not saved: your session expired. Sign in again in another tab.", issues: [], retry: true };
+  if (r.status >= 500) return { ok: false, message: `Not saved: the server answered ${r.status}. Trying again.`, issues: [], retry: true };
   return { ok: false, message: body.error ?? `The server answered ${r.status}`, issues: body.issues ?? [] };
 }
