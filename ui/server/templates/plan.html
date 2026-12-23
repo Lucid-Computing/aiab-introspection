@@ -34,9 +34,8 @@
   {% elif view.issue %}
   <button class="btn btn--ghost" disabled title="The box would reject this plan: {{ view.issue }}">Sign</button>
   {% elif edit %}
-  {# Save tells the builder frame to save (plan.js). After each save plan.js shows the saved digest and one of the
-     two Signs. The Sign link carries no digest: the Sign screen reads the saved version itself. #}
-  <button class="btn btn--primary" id="plan-save" disabled>Save</button><span class="text-muted" id="plan-save-note" role="status"></span>
+  {# The builder saves by itself. After each save plan.js shows the saved digest and one of the two Signs. The Sign
+     link carries no digest: the Sign screen reads the saved version itself. #}
   <a class="btn btn--primary" id="plan-sign" href="{{ base }}/sign"{% if view.hold %} hidden{% endif %}>Sign</a>
   <button class="btn btn--ghost" id="plan-sign-held" disabled{% if view.hold %} title="Not ready to sign: {{ view.hold }}"{% else %} hidden{% endif %}>Sign</button>
   {% elif view.hold %}
@@ -44,6 +43,9 @@
   {% else %}
   <a class="btn btn--ghost quick-sign" href="{{ base }}/sign" data-party="{{ user.party }}" data-digest="{{ view.digest }}" data-trusted="{{ view.public_keys[user.party] or '' }}" data-upload="{{ base }}/sign/upload" data-next="{{ base }}/plan"{% if server_certifies %} data-certify="/sign/certificate"{% endif %}>Sign</a>
   {% endif %}
+  {# When the builder last saved, or why it has not. It counts up, so it is no live region; the builder's own toast
+     announces a failed save. #}
+  {% if edit %}<span class="text-muted" id="plan-save-note"></span>{% endif %}
   <span class="text-muted"><a class="link" href="{{ base }}/plan/bundle.zip" download>plan.zip</a> · the plan files, to check the digest yourself</span>
   <a class="plan-history" href="{{ base }}/history" title="History: who changed what" aria-label="History"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>{% if view.history %}<span>{{ view.history | length }}</span>{% endif %}</a>
 </div>

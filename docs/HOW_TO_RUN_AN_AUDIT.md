@@ -21,7 +21,7 @@ This procedure uses the agreement UI against the live box. For the command-line 
 5. Select **Create draft**. The UI opens the plan page.
 6. Select **Edit this plan** to open the builder.
 7. Edit the graph or the JSON text. The builder refuses a plan the box would refuse.
-8. Select **Save** in the builder. The change log on the plan page records the version.
+8. Wait until the note next to **Sign** says "last saved ... ago". The builder saves each change by itself, except while the plan has errors. The change log on the plan page records each version.
 
 ## 2. Sign the agreement
 

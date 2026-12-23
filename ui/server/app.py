@@ -1536,6 +1536,9 @@ async def plan_document(request: Request, aid: str) -> Response:
         {
             "plan": view.plan,
             "digest": view.digest,
+            # Seconds since the plan last changed, for "last saved ... ago". An age, not a
+            # time, so a browser clock that is off does not matter.
+            "saved_ago": max(0.0, time.time() - (target.plan_dir / pv.PLAN_FILE).stat().st_mtime),
             "plan_id": view.plan_id,
             "frozen": view.frozen,
             "editable": aid != "plan"
@@ -1699,7 +1702,7 @@ async def start_editing(request: Request, aid: str) -> Response:
     where = str(form.get("next", ""))
     if not where.startswith(f"/a/{aid}/plan"):
         where = f"/a/{aid}/plan"
-    return back(f"{where}?edit=1", msg="Editing. Every save makes a new version." + note)
+    return back(f"{where}?edit=1", msg="Editing. Changes are saved as you make them." + note)
 
 
 @app.post("/a/{aid}/plan/finish")
